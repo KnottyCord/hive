@@ -1,6 +1,7 @@
 -- HIVE: turtle colony for CC:Tweaked (ATM10, Minecraft 1.21.1)
 --   hive base [x y z]    control room (computer + monitors + speakers + modem); with its own coordinates it is a GPS host too
---   hive farm crop [plots] farm turtle: wheat, carrot, potato, beetroot, melon, pumpkin or a full seed id; plots of 9x9
+--   hive farm crop [plots] farm turtle: wheat, carrot, potato, beetroot, melon, pumpkin or a full seed id
+--                        plots of 9x9: 4 is a line of four straight ahead, 3x3 is a square (ahead x right)
 --   hive tree [trees]    tree farm turtle, default 8 trees
 --   hive mine [width] [depth] [length] [all]  ore miner, default 16 wide, 20 blocks under the dock, 64 long
 --                        add "shift 14" to dig 14 blocks further right, so that docks can stand side by side
@@ -11,7 +12,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 23 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 24 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -833,13 +834,16 @@ if job == "resume" then
   if not st then error("Saved state is damaged: put me on the dock and start the job again", 0) end
 else
   local size = tonumber(args[2]) or (job == "tree" and 8 or 16)
-  local crop
+  local crop, plots
   if job == "farm" then
     crop = (args[2] or ""):lower():gsub("^(%a+)s$", "%1"):gsub("oe$", "o")
     if not CROPS[crop] and not crop:find(":") then
       error("Usage: hive farm wheat 1  (or carrot, potato, beetroot, melon, pumpkin, or a full seed id)", 0)
     end
-    size = math.max(1, tonumber(args[3]) or 1)
+    local rows, cols = (args[3] or "1"):lower():match("^(%d+)x(%d+)$")
+    rows, cols = tonumber(rows or args[3] or 1), tonumber(cols or 1)
+    if not rows or rows < 1 or cols < 1 or rows * cols > 25 then error("Plots: 4 for a line of four, or 2x2 or 3x3 for a square", 0) end
+    size, plots = rows * cols, { rows, cols }
   end
   local all, shift = false, 0
   for i, word in ipairs(args) do
@@ -847,7 +851,7 @@ else
     if word == "shift" then shift = tonumber(args[i + 1]) or error("Usage: shift needs a number, like shift 14", 0) end
   end
   local depth = job == "mine" and math.max(0, tonumber(args[3]) or 20) or 0
-  st = { job = job, crop = crop, size = size, level = -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = "home", finds = {} }
+  st = { job = job, crop = crop, plots = plots, size = size, level = -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = "home", finds = {} }
   if not os.getComputerLabel() then
     os.setComputerLabel((({ tree = "Lumber-", farm = "Farm-" })[job] or "Miner-") .. os.getComputerID())
   end
@@ -1070,7 +1074,7 @@ end
 
 local function seedItem() return CROPS[st.crop] and CROPS[st.crop][1] or st.crop end
 local function service() -- at the dock: unload and refuel
-  local far = st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or 0
+  local far = st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or st.job == "farm" and 45 * st.size + 60 or 0
   local MIN = 1000 + 2 * far -- enough for a round trip to the far end plus one deep shaft
   local GOAL = MIN + 1000
   local function hasTop() return peripheral.hasType("top", "inventory") end
@@ -1094,7 +1098,7 @@ local function service() -- at the dock: unload and refuel
   local function supply(n) -- what a farm turtle needs to keep on board
     if n == seedItem() then
       seedStacks = seedStacks + 1
-      return seedStacks <= (st.full and 1 or st.size + 1)
+      return seedStacks <= (st.full and 1 or math.min(4, st.size + 1))
     end
     return n:find("^minecraft:diamond_") or n == "minecraft:torch" or n == "minecraft:water_bucket" or n == "minecraft:dirt"
   end
@@ -1348,7 +1352,8 @@ function JOBS.tree() -- lane straight ahead, one tree every 5 blocks on the righ
   for _ = 1, 180 do if st.order == "home" or pending then break end sleep(1) end
 end
 
-function JOBS.farm() -- 9x9 plots in a row; every round checks every block, so it builds, repairs and harvests alike
+local farmRows, farmNext = {}, 1 -- result per row of the field, and the row to go on with after a trip home
+function JOBS.farm() -- 9x9 plots in a line or a square; every round checks every block, so it builds, repairs and harvests alike
   local info = CROPS[st.crop] or { st.crop, 7 }
   local seed, ripe, fruit = info[1], info[2], info[3]
   local missing, planted, total = {}, 0, 0
@@ -1377,8 +1382,9 @@ function JOBS.farm() -- 9x9 plots in a row; every round checks every block, so i
       if try == 1 then must("down"); soil(); must("up") end
     end
   end
+  local rows, cols = (st.plots or { st.size, 1 })[1], (st.plots or { st.size, 1 })[2]
   local function water(p) -- one source in the middle keeps the whole plot wet
-    goY(1); goA(9 * p + 6); goB(4) -- the field starts at a = 2
+    goY(1); goA(9 * math.floor(p / cols) + 6); goB(9 * (p % cols) + 4) -- the field starts at a = 2
     clear(); must("down")
     local ok, b = turtle.inspectDown()
     if not (ok and b.name == "minecraft:water") then
@@ -1421,18 +1427,26 @@ function JOBS.farm() -- 9x9 plots in a row; every round checks every block, so i
   st.wet = st.wet or {}
   goA(1); goY(1) -- the coal chest is above the dock, so step out first
   for p = 0, st.size - 1 do if not st.wet[p] then check(200); water(p) end end
-  local up = st.b < 4
-  for a = 1, 9 * st.size do
-    say(("%s %d%%"):format("Farming", math.floor(100 * a / (9 * st.size))))
+  local deep, wide = 9 * rows, 9 * cols
+  for a = farmNext, deep do
+    say(("%s %d%%"):format("Farming", math.floor(100 * a / deep)))
+    farmNext = a
     goA(a + 1)
-    if a == 1 then goB(0); up = true end
-    for step = 0, 8 do
-      local b = up and step or 8 - step
-      goB(b); check(150); tend((a - 1) % 9, b)
+    planted, total = 0, 0
+    local up = st.b < wide / 2 -- start from the nearest side
+    for step = 0, wide - 1 do
+      local b = up and step or wide - 1 - step
+      goB(b); check(150); tend((a - 1) % 9, b % 9)
     end
-    up = not up
+    farmRows[a] = { planted, total }
   end
+  farmNext = 1
   tool("pickaxe")
+  planted, total = 0, 0
+  for a = 1, deep do
+    local row = farmRows[a] or { 0, 1 } -- not seen since a restart: count it as unfinished
+    planted, total = planted + row[1], total + row[2]
+  end
   st.full = planted == total
   goHome(); service()
   local need = {}
@@ -1440,7 +1454,7 @@ function JOBS.farm() -- 9x9 plots in a row; every round checks every block, so i
   table.sort(need)
   if need[1] then say("! Farm needs " .. table.concat(need, ", ")); sleep(4) end
   say(("%s %d/%d"):format(label(st.crop):gsub("^.*:", ""):gsub("_seeds$", ""), planted, total))
-  for _ = 1, need[1] and 120 or 480 do if st.order == "home" or pending then break end sleep(1) end
+  for _ = 1, need[1] and 120 or st.full and 900 or 300 do if st.order == "home" or pending then break end sleep(1) end
 end
 
 ---- finding our place again
