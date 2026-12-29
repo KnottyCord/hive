@@ -12,7 +12,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 26 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 27 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -1090,6 +1090,12 @@ local function burn(goal, logs)
   end)
 end
 
+local function burnAny(goal) -- out of fuel and waiting at the dock: take anything that burns, except what the job needs
+  each(function(n)
+    if n:find("sapling") or n:find("propagule") or n:find("seed") or n:find("^computercraft:") or n:find("^advancedperipherals:") or n:find("^minecraft:diamond_") then return end
+    while fuel() < goal and turtle.refuel(0) and turtle.refuel(1) do end
+  end)
+end
 local function check(reserve)
   if st.order == "home" then error("RECALL", 0) end
   if pending then error("UPDATE", 0) end
@@ -1130,6 +1136,7 @@ local function service() -- at the dock: unload and refuel
   burn(GOAL)
   if fuel() < MIN and hasTop() then turtle.suckUp(); burn(GOAL) end
   if st.job == "tree" then burn(MIN, true) end -- no coal left: live off our own logs
+  if fuel() < MIN then burnAny(GOAL) end -- before it would go into the storage chest
   if hasTop() then each(function(n) if isFuel(n) then turtle.dropUp() end end) end
   face(2)
   while not peripheral.hasType("front", "inventory") do
@@ -1163,7 +1170,8 @@ local function service() -- at the dock: unload and refuel
   while fuel() < MIN and not pending do
     if hasTop() then turtle.suckUp() end
     burn(GOAL, st.job == "tree")
-    if fuel() < MIN then say("! Needs fuel: put coal in my inventory or the top chest"); sleep(5) end
+    if fuel() < MIN then burnAny(GOAL) end
+    if fuel() < MIN then say("! Needs fuel (coal, lava, anything that burns)"); sleep(5) end
   end
   if hasTop() then each(function(n) if isFuel(n) then turtle.dropUp() end end) end
 end
@@ -1766,7 +1774,7 @@ local function work()
     return ok, r
   end
   if fuel() < 10 then burn(500, true) end
-  while fuel() < 10 do say("! Needs fuel: put coal in my inventory"); sleep(3); burn(500, true) end
+  while fuel() < 10 do say("! Needs fuel (coal, lava, anything that burns)"); sleep(3); burn(500, true); burnAny(500) end
   if job == "resume" then
     say("Locating")
     local ok, r = guard(findPlace)
