@@ -12,7 +12,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 27 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 28 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -1539,8 +1539,7 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     end
   end
   local rows, cols = (st.plots or { st.size, 1 })[1], (st.plots or { st.size, 1 })[2]
-  local function water(p) -- one source in the middle keeps the whole plot wet
-    goY(1); goA(9 * math.floor(p / cols) + 6); goB(9 * (p % cols) + 4) -- the field starts at a = 2
+  local function well(p) -- standing over the middle of plot p: one source there keeps the whole plot wet
     clear(); must("down")
     local ok, b = turtle.inspectDown()
     if not (ok and b.name == "minecraft:water") then
@@ -1553,11 +1552,17 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
         ok, b = turtle.inspectDown()
       end
     end
-    st.wet[p] = ok and b.name == "minecraft:water" or nil
+    local wet = ok and b.name == "minecraft:water"
+    if not wet and not missing["water bucket"] then missing["help: water will not stay in plot " .. p + 1] = true end
+    st.wet[p] = wet or nil
     must("up"); save()
   end
-  local function tend(x, y) -- x, y from 0 to 8 inside the plot
-    if x == 4 and y == 4 then return clear() end
+  local function water(p)
+    goY(1); goA(9 * math.floor(p / cols) + 6); goB(9 * (p % cols) + 4) -- the field starts at a = 2
+    well(p)
+  end
+  local function tend(x, y, p) -- x, y from 0 to 8 inside plot p
+    if x == 4 and y == 4 then return well(p) end -- looked at every round, in case somebody took the water
     local ok, b = turtle.inspectDown()
     if (x == 2 or x == 6) and (y == 2 or y == 6) then -- four torches light every block enough to grow at night
       if ok and b.name:find("torch") then return end
@@ -1592,7 +1597,7 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     local up = st.b < wide / 2 -- start from the nearest side
     for step = 0, wide - 1 do
       local b = up and step or wide - 1 - step
-      goB(b); check(150); tend((a - 1) % 9, b % 9)
+      goB(b); check(150); tend((a - 1) % 9, b % 9, math.floor((a - 1) / 9) * cols + math.floor(b / 9))
     end
     farmRows[a] = { planted, total }
   end
