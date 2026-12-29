@@ -11,7 +11,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 21 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 22 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -201,13 +201,14 @@ if job == "base" then
   end
 
   local function chime(pitch)
+    if ores.mute then return end
     for _, s in ipairs({ peripheral.find("speaker") }) do pcall(s.playNote, "bell", 3, pitch) end
   end
   local function alert(key, text)
     if seen[key] then return end
     seen[key] = true
-    table.insert(alerts, 1, text)
-    alerts[7] = nil
+    table.insert(alerts, 1, { at = os.date("%H:%M"), text = text })
+    alerts[31] = nil
     chime(18)
   end
   local function order(id, o) want[id] = o; rednet.send(id, { order = o }, PROTO) end
@@ -228,111 +229,183 @@ if job == "base" then
     return c.state == "Coming home" and 2 or 1
   end
 
-  local function page(screen, title) -- a hidden page with its header, shown in one go: no flicker
-    local w, h = screen.getSize()
-    local t, mine = window.create(screen, 1, 1, w, h, false), {}
-    local function put(x, y, text, fg, bg)
-      if y > h then return end
-      t.setCursorPos(x, y); t.setTextColor(fg or colors.white); t.setBackgroundColor(bg or colors.black)
-      t.write(text)
-    end
-    local function button(x, y, text, bg, fn)
-      put(x, y, text, colors.white, bg)
-      table.insert(mine, { x, x + #text - 1, y, fn })
-    end
-    t.setBackgroundColor(colors.black); t.clear()
-    put(1, 1, (" "):rep(w), nil, colors.blue)
-    put(2, 1, title, colors.yellow, colors.blue)
-    local clock = os.date("%H:%M:%S") -- real time with seconds: shows that the screen is alive
-    put(w - #clock, 1, clock, nil, colors.blue)
-    return t, mine, put, button, w, h
+  ---- Statistics: totals kept here, so they survive a turtle being reset. Sampled every minute.
+  local book = { life = {}, by = {}, last = {} } -- all items, items per turtle, last report per turtle
+  if fs.exists("hive.stats") then
+    local f = fs.open("hive.stats", "r"); local t = textutils.unserialize(f.readAll()); f.close()
+    if type(t) == "table" and t.life and t.by and t.last then book = t end
   end
-
-  local function drawAdd(name, screen)
-    local t, mine, put, button, w, h = page(screen, "ADD AN ORE")
-    put(2, 3, "Name: ", colors.orange)
-    put(8, 3, (" "):rep(w - 9), nil, colors.gray)
-    put(8, 3, (typing .. "_"):sub(-(w - 9)), colors.white, colors.gray)
-    local verdict, message = check(typing)
-    if typing == "" then message, verdict = "Any version counts: stone, deepslate, nether...", "bad" end
-    if verdict == "unknown" and sure == typing then message = "Not an ore I know. Press Enter again to add it" end
-    put(2, 5, message:sub(1, w - 2), verdict == "ok" and colors.lime or verdict == "unknown" and colors.orange or colors.lightGray)
-    put(2, 7, typing == "" and "Known ores (click one):" or "Matches (click one):", colors.orange)
-    local list, want = {}, normal((typing:gsub("%s+-?%d+", ""):gsub("%s+$", ""):gsub("%s+", "_")))
-    local all = {}
-    for n in pairs(KNOWN) do all[n] = true end
-    for n in pairs(BAND) do if n ~= "other" then all[n] = true end end
-    for n in pairs(ores.seen) do all[n] = true end
-    for n in pairs(all) do if n:find(want, 1, true) then list[#list + 1] = n end end
-    table.sort(list)
-    local x, y = 2, 8
-    for _, n in ipairs(list) do
-      if x + #n > w then x, y = 2, y + 1 end
-      if y > h - 5 then break end
-      button(x, y, n, colors.gray, function() typing, sure = n, nil end)
-      x = x + #n + 1
+  local samples = {} -- one copy of the totals per minute, for the last hour
+  local track = {} -- per turtle: progress, speed and working time since this screen started
+  local function count(id, got)
+    local last = book.last[id] or {}
+    for n, k in pairs(got) do
+      local new = k - (last[n] or 0)
+      if new < 0 then new = k end -- the turtle started counting again
+      book.life[n] = (book.life[n] or 0) + new
+      book.by[id] = (book.by[id] or 0) + new
     end
-    if ores.custom[1] then
-      put(2, h - 3, "Yours, click to remove:", colors.orange)
-      x = 26
-      for _, word in ipairs(ores.custom) do
-        local n = label(word)
-        if x + #n > w then break end
-        button(x, h - 3, n, colors.red, function() drop(n) end)
-        x = x + #n + 1
-      end
-    end
-    button(2, h - 1, verdict == "bad" and "        " or " ADD IT ", verdict == "bad" and colors.black or colors.green, submit)
-    button(12, h - 1, " CANCEL ", colors.red, function() typing, sure = nil, nil end)
-    t.setVisible(true)
-    buttons[name] = mine
+    local copy = {}
+    for n, k in pairs(got) do copy[n] = k end
+    book.last[id] = copy
   end
-
-  local ore = { open = { computer = false, wall = false } } -- which screens show the ORES page
-  local stats = { computer = false, wall = false } -- which screens show the stats page
-  local function drawStats(name, screen)
-    local t, mine, put, button, w, h = page(screen, "HIVE STATS")
-    local here = name == "term" and "computer" or "wall"
-    button(2, 2, " BACK ", colors.red, function() stats[here] = false end)
-    if here == "computer" and peripheral.find("monitor") then
-      button(10, 2, stats.wall and " WALL: STATS " or " WALL: TURTLES ", colors.blue, function() stats.wall = not stats.wall end)
-    end
-    local total, names, ids = {}, {}, sorted()
-    for _, c in pairs(crew) do for n, k in pairs(c.got or {}) do
-      if not total[n] then names[#names + 1] = n end
-      total[n] = (total[n] or 0) + k
-    end end
-    table.sort(names, function(p, q) if total[p] ~= total[q] then return total[p] > total[q] end return p < q end)
-    put(2, 4, "COLLECTED", colors.orange)
-    if not names[1] then put(2, 5, "Nothing yet", colors.lightGray) end
-    local cols = math.max(1, math.floor((w - 2) / 24))
-    local rows = math.max(1, math.min(math.ceil(#names / cols), h - 8 - #ids))
-    for i = 1, math.min(#names, cols * rows) do
-      put(2 + ((i - 1) % cols) * 24, 5 + math.floor((i - 1) / cols), (total[names[i]] .. " " .. names[i]):sub(1, 23))
-    end
-    if #names > cols * rows then put(13, 4, "(top " .. cols * rows .. " of " .. #names .. ")", colors.lightGray) end
-    local y = 6 + rows
-    put(2, y, "BY TURTLE", colors.orange)
-    for i, id in ipairs(ids) do
-      local sum, best = 0, nil
-      for n, k in pairs(crew[id].got or {}) do
-        sum = sum + k
-        if not best or k > crew[id].got[best] then best = n end
-      end
-      put(2, y + i, crew[id].name:sub(1, 11), colors.yellow)
-      put(14, y + i, (sum .. " items" .. (best and ", mostly " .. best or "")):sub(1, w - 14))
-    end
-    t.setVisible(true)
-    buttons[name] = mine
+  local function sum(t) local n = 0; for _, k in pairs(t) do n = n + k end return n end
+  local function sample()
+    local copy = {}
+    for n, k in pairs(book.life) do copy[n] = k end
+    table.insert(samples, { at = os.clock(), life = copy, total = sum(copy) })
+    if samples[62] then table.remove(samples, 1) end
+    local f = fs.open("hive.stats", "w"); f.write(textutils.serialize(book)); f.close()
   end
+  local function perHour(name) -- nil until there are two minutes to go by
+    local old = samples[1]
+    if not old or os.clock() - old.at < 120 then return end
+    local now = name and (book.life[name] or 0) or sum(book.life)
+    return math.floor((now - (name and (old.life[name] or 0) or old.total)) * 3600 / (os.clock() - old.at) + 0.5)
+  end
+  local function resting(s) return s:sub(1, 1) == "!" or s:find("^Docked") or s:find("^Growing") or s:find("^%a+ %d+/%d+$") and not s:find("^T") or s:find("^Done") end
+  local function follow(id, c)
+    local t = track[id] or { at = os.clock(), busy = 0, time = 0 }
+    track[id] = t
+    local dt = math.min(10, os.clock() - t.at)
+    t.at, t.time = os.clock(), t.time + dt
+    if not resting(c.state) then t.busy = t.busy + dt end
+    local n, m = c.state:match("(%d+)/(%d+)")
+    n, m = tonumber(n), tonumber(m)
+    if n and m and m > 0 then
+      if c.state:find("^Tunnel") then
+        if t.of ~= m or n < (t.n or 0) then t.of, t.n0, t.t0 = m, n, os.clock() end
+        t.n, t.done = n, (n - 1) / m
+        local speed = (n - t.n0) / math.max(1, os.clock() - t.t0)
+        t.left = speed > 0 and (m - n + 1) / speed or nil
+      else t.done = n / m end
+    elseif c.state:match("(%d+)%%") then t.done = tonumber(c.state:match("(%d+)%%")) / 100 end
+  end
+  local function short(n) return n >= 1e6 and ("%.1fM"):format(n / 1e6) or n >= 1e4 and ("%.1fk"):format(n / 1e3) or tostring(n) end
+  local function span(s) return s >= 5400 and ("%.0fh"):format(s / 3600) or ("%.0fmin"):format(math.max(1, s / 60)) end
 
-  -- ORES page: every ore sits at the height where a miner would really look for it
-  local ZONES = { { 30, "TOP" }, { 8, "UPPER" }, { -10, "MIDDLE" }, { -40, "LOWER" }, { -999, "BOTTOM" } }
+  ---- Screen. Every page is drawn hidden and shown in one go, so nothing flickers.
+  local TABS = { "TURTLES", "ORES", "STATS", "ALERTS", "SETUP" }
+  local view = { term = "TURTLES", wall = ores.wall or "TURTLES" }
+  local part, turnPage = "ITEMS", 0 -- section of the STATS page, page of the turtle list
   local function miners()
     local ids = {}
     for _, id in ipairs(sorted()) do if crew[id].ores then ids[#ids + 1] = id end end
     return ids
   end
+  local function page(name, screen, active)
+    local w, h = screen.getSize()
+    local t, mine = window.create(screen, 1, 1, w, h, false), {}
+    local u = { w = w, h = h, here = name == "term" and "term" or "wall" }
+    function u.put(x, y, text, fg, bg)
+      if y > h or y < 1 then return end
+      t.setCursorPos(x, y); t.setTextColor(fg or colors.white); t.setBackgroundColor(bg or colors.black)
+      t.write(tostring(text))
+    end
+    function u.big(x, y, bw, bh, text, bg, fn, fg) -- a button of any size; the whole block can be clicked
+      text = text:sub(1, bw)
+      for row = 0, bh - 1 do u.put(x, y + row, (" "):rep(bw), nil, bg) end
+      u.put(x + math.floor((bw - #text) / 2), y + math.floor((bh - 1) / 2), text, fg, bg)
+      mine[#mine + 1] = { x, x + bw - 1, y, y + bh - 1, fn }
+    end
+    function u.row(y, bh, list) -- buttons sharing the full width: { text, color, action, text color }
+      local bw = math.floor((w - 1) / #list) - 1
+      for i, b in ipairs(list) do u.big(2 + (i - 1) * (bw + 1), y, bw, bh, b[1], b[2], b[3], b[4]) end
+    end
+    function u.bar(x, y, bw, frac, color, text) -- the text sits on the bar
+      frac = math.max(0, math.min(1, frac))
+      text = (" " .. (text or "") .. (" "):rep(bw)):sub(1, bw)
+      local full = math.floor(frac * bw + 0.5)
+      u.put(x, y, text:sub(1, full), colors.white, color)
+      u.put(x + full, y, text:sub(full + 1), colors.white, colors.gray)
+    end
+    function u.show() t.setVisible(true); buttons[name] = mine end
+    t.setBackgroundColor(colors.black); t.clear()
+    u.put(1, 1, (" "):rep(w), nil, colors.blue)
+    u.put(2, 1, "HIVE CONTROL v" .. BUILD, colors.yellow, colors.blue)
+    local clock = os.date("%H:%M:%S") -- real time with seconds: shows that the screen is alive
+    u.put(w - #clock, 1, clock, nil, colors.blue)
+    local trouble, tabs = 0, {}
+    for _, c in pairs(crew) do if c.state:sub(1, 1) == "!" then trouble = trouble + 1 end end
+    for i, tab in ipairs(TABS) do
+      local behind = tab == "SETUP" and not updating and outdated() or 0
+      local text = tab == "ALERTS" and trouble > 0 and "ALERTS " .. trouble or behind > 0 and "UPDATE " .. behind or tab
+      local on = tab == active
+      tabs[i] = { text, on and colors.white or tab == "ALERTS" and trouble > 0 and colors.red or behind > 0 and colors.orange or colors.gray, function()
+        typing, sure, view[u.here] = nil, nil, tab
+        if u.here == "wall" then ores.wall = tab; saveOres() end
+      end, on and colors.black or colors.white }
+    end
+    u.row(2, 3, tabs)
+    if updating then -- progress of an update replaces the line under the tabs on every page
+      local n, done, all = 0, 0, 0
+      for id in pairs(batch) do local k = step(id); n, all, done = n + 1, all + k, done + (k == 4 and 1 or 0) end
+      local frac = n > 0 and all / (4 * n) or 1
+      u.bar(2, 5, w - 2, frac, colors.green, ("%s %d/%d turtles  %d%%"):format(done == n and "UPDATE DONE" or "UPDATING", done, n, frac * 100))
+    elseif hint then u.put(2, 5, hint:sub(1, w - 2), colors.lime) end
+    u.free = not updating and not hint -- may the page use line 5?
+    return u
+  end
+
+  local function drawTurtles(name, screen)
+    local u = page(name, screen, "TURTLES")
+    local w, h, ids = u.w, u.h, sorted()
+    local foot = h >= 24 and 3 or 2
+    local room = h - 5 - foot - (h >= 24 and 1 or 0)
+    local fit = math.max(1, math.floor(room / 2))
+    local pages = math.max(1, math.ceil(#ids / fit))
+    local at = (u.here == "wall" and math.floor(os.clock() / 8) or turnPage) % pages -- the wall turns pages by itself
+    local tall = pages == 1 and #ids > 0 and math.floor(room / #ids) >= 3 and 3 or 2
+    local sx, fx, bx = 14, w - 17, w - 9
+    if u.free then
+      u.put(2, 5, "TURTLE", colors.orange); u.put(sx, 5, "STATUS", colors.orange)
+      u.put(fx, 5, "FUEL", colors.orange); u.put(bx + 1, 5, "SEND", colors.orange)
+    end
+    if not ids[1] then u.put(2, 7, "Waiting for turtles...", colors.lightGray) end
+    for i = at * fit + 1, math.min(#ids, (at + 1) * fit) do
+      local id, y = ids[i], 6 + (i - at * fit - 1) * tall
+      local c, t, odd = crew[id], track[id] or {}, i % 2 == 1
+      local lost, bad = os.clock() - c.at > 15, c.state:sub(1, 1) == "!"
+      local status = bad and c.state:sub(3) or c.state
+      if not c.version then status = "OLD: reload me"
+      elseif updating and batch[id] and not bad then
+        status = "Update: " .. STEPS[step(id)]
+        if step(id) < 4 and c.refused then status = "Refused: " .. c.refused end
+        if step(id) == 3 and lost then status = "Update: open it" end
+      end
+      if lost then status = ("No signal %s"):format(span(os.clock() - c.at)) end
+      if c.ores then
+        u.big(2, y, 11, 2, c.name, odd and colors.blue or colors.cyan, function() picked = id; view[u.here] = "ORES" end)
+      else u.big(2, y, 11, 2, c.name, odd and colors.gray or colors.brown, function() part = "TURTLES"; view[u.here] = "STATS" end) end
+      local sw = fx - sx - 1
+      local rest = ""
+      if #status > sw then
+        local cut = status:sub(1, sw + 1):match("^.*() ") or sw + 1 -- break at a space
+        status, rest = status:sub(1, cut - 1), status:sub(cut):gsub("^ ", "")
+      end
+      u.put(sx, y, status:sub(1, sw), lost and colors.lightGray or bad and colors.red or colors.white)
+      if bad and not lost then u.put(sx, y + 1, rest:sub(1, sw), colors.red) -- the rest of the message
+      elseif t.done then
+        local note = ("%d%%"):format(t.done * 100)
+        if t.left and not resting(c.state) then note = note .. "  " .. span(t.left) .. " left" end
+        u.bar(sx, y + 1, sw, t.done, colors.purple, note)
+      else u.put(sx, y + 1, (c.ores and oresOf(id):gsub("@%S+", ""):gsub(" ", ", ") or ""):sub(1, sw), colors.lightGray) end
+      local fuel = math.min(1, c.fuel / 2000)
+      local shade = fuel > 0.5 and colors.green or fuel > 0.2 and colors.orange or colors.red
+      u.bar(fx, y, 7, fuel, shade, ("%d%%"):format(fuel * 100)); u.bar(fx, y + 1, 7, fuel, shade)
+      local go = (want[id] or c.order) == "go"
+      u.big(bx, y, 9, 2, go and "HOME" or "GO", go and (odd and colors.red or colors.brown) or (odd and colors.green or colors.lime),
+        function() order(id, go and "home" or "go") end, not go and not odd and colors.black or colors.white)
+    end
+    local foots = { { "ALL GO", colors.green, function() for id in pairs(crew) do order(id, "go") end end },
+      { "ALL HOME", colors.red, function() for id in pairs(crew) do order(id, "home") end end } }
+    if pages > 1 then foots[3] = { ("PAGE %d/%d >"):format(at + 1, pages), colors.blue, function() turnPage = at + 1 end } end
+    u.row(h - foot + 1, foot, foots)
+    u.show()
+  end
+
+  -- ORES page: every ore sits at the height where a miner would really look for it
+  local ZONES = { { 30, "TOP" }, { 8, "UPPER" }, { -10, "MIDDLE" }, { -40, "LOWER" }, { -999, "BOTTOM" } }
   local function ceiling() -- highest Y the chosen miner may dig at (the highest of all for ALL)
     local top
     for _, id in ipairs(picked and { picked } or miners()) do
@@ -367,159 +440,203 @@ if job == "base" then
   end
   local function drawOres(name, screen)
     if picked and not (crew[picked] and crew[picked].ores) then picked = nil end
-    local t, mine, put, button, w, h = page(screen, "ORES: " .. (picked and crew[picked].name or "ALL MINERS"))
-    local here = name == "term" and "computer" or "wall"
-    button(2, 2, " BACK ", colors.red, function() ore.open[here] = false end)
-    button(9, 2, " ADD ORE ", colors.blue, function() typing, hint, sure = "", nil, nil end)
-    if not picked then button(19, 2, " SPLIT BETWEEN MINERS ", colors.green, split) end
-    button(2, 3, " ALL ", picked and colors.gray or colors.blue, function() picked = nil end)
-    local x = 8
+    local u = page(name, screen, "ORES")
+    local w, h, ceil, now = u.w, u.h, ceiling(), oresOf(picked)
+    local tabs = { { "ALL", picked and colors.gray or colors.blue, function() picked = nil end } }
     for _, id in ipairs(miners()) do
-      local tab = " " .. crew[id].name:gsub("^Miner%-", "#"):sub(1, 9) .. " "
-      if x + #tab > w then break end
-      button(x, 3, tab, picked == id and colors.blue or colors.gray, function() picked = id end)
-      x = x + #tab + 1
+      tabs[#tabs + 1] = { (crew[id].name:gsub("^Miner%-", "#")), picked == id and colors.blue or colors.gray, function() picked = id end }
     end
-    local ceil, now, used, y = ceiling(), oresOf(picked), {}, 5
-    local rows, high = {}, {}
+    if u.free then u.put(2, 5, ("Choosing for: " .. (picked and crew[picked].name or "ALL MINERS")):sub(1, w - 2), colors.orange) end
+    u.row(6, 2, tabs)
+    local columns, used, high, most = {}, {}, {}, 1
+    for i in ipairs(ZONES) do columns[i] = {} end
     for _, o in ipairs(filters()) do
       local at = o ~= "other" and height(o, ceil)
       if at then
-        local z = zone(at)
-        rows[z] = rows[z] or { low = at, high = at }
-        rows[z].low, rows[z].high = math.min(rows[z].low, at), math.max(rows[z].high, at)
-        table.insert(rows[z], o)
-        if has(now, o) then used[z] = true end
-      elseif o ~= "other" then high[#high + 1] = o end
+        local col = columns[zone(at)]
+        col[#col + 1] = o
+        col.low, col.high = math.min(col.low or at, at), math.max(col.high or at, at)
+        most = math.max(most, #col)
+        if has(now, o) then used[zone(at)] = true end
+      elseif o ~= "other" then high[#high + 1] = label(o) end
     end
-    local function list(title, words)
-      put(2, y, title, colors.orange)
-      x = 21
-      for _, o in ipairs(words) do -- + or - so it also reads on a gray monitor
-        local on = has(now, o)
-        local text = (on and "+" or "-") .. label(o)
-        if x + #text > w then x, y = 21, y + 1 end
-        button(x, y, text, on and colors.green or colors.gray, function() toggle(o) end)
-        x = x + #text + 1
+    local top, foot = 10, 2
+    local room = h - foot - 1 - top -- the line above the footer is for advice
+    local bh = math.max(1, math.min(3, math.floor(room / most)))
+    local cw = math.floor((w - 1) / #ZONES) - 1
+    for i, z in ipairs(ZONES) do -- one column per height, highest on the left
+      local x, col = 2 + (i - 1) * (cw + 1), columns[i]
+      u.put(x, 8, z[2]:sub(1, cw), colors.orange)
+      if col.low then u.put(x, 9, (col.low == col.high and "Y " .. col.low or "Y " .. col.high .. "/" .. col.low):sub(1, cw), colors.lightGray) end
+      for k, o in ipairs(col) do -- + or - so it also reads on a gray monitor
+        local y, on = top + (k - 1) * bh, has(now, o)
+        if y + bh - 1 <= h - foot - 1 then
+          u.big(x, y, cw, bh, (on and "+" or "-") .. label(o), on and (k % 2 == 1 and colors.green or colors.lime) or (k % 2 == 1 and colors.gray or colors.lightGray),
+            function() toggle(o) end, k % 2 == 0 and colors.black or colors.white)
+        end
       end
-      y = y + 1
     end
-    for i, z in ipairs(ZONES) do
-      local row = rows[i]
-      if row then list(("%-7s Y %s"):format(z[2], row.low == row.high and row.low or row.high .. "/" .. row.low), row) end
-    end
-    list("ALL     every Y", { "other" })
-    if high[1] then list("TOO HIGH for you", high) end
     local zones = 0
     for _ in pairs(used) do zones = zones + 1 end
-    y = math.min(y + 1, h - 1)
-    if not picked and next(ores.one) then put(2, y, "Miners have their own lists. A change here resets them", colors.lightGray)
-    elseif has(now, "other") then put(2, y, "Searches every height: slow for each single ore", colors.orange)
-    elseif zones == 0 then put(2, y, "Nothing chosen", colors.red)
-    elseif zones == 1 then put(2, y, "Good: everything is at about the same height", colors.lime)
-    else put(2, y, (zones .. " heights: takes turns, so each ore comes slower"):sub(1, w - 2), colors.orange) end
-    t.setVisible(true)
-    buttons[name] = mine
+    local text, color = "Good: all at about the same height", colors.lime
+    if not picked and next(ores.one) then text, color = "Miners have their own lists. A change here resets them", colors.lightGray
+    elseif has(now, "other") then text, color = "Every height: slow for each single ore", colors.orange
+    elseif zones == 0 then text, color = "Nothing chosen", colors.red
+    elseif zones > 1 then text, color = zones .. " heights: takes turns, so each ore is slower", colors.orange end
+    if high[1] and w >= #text + 20 then u.put(w - math.min(#text, 0) - #("Too high: " .. table.concat(high, ", ")), h - foot, "Too high: " .. table.concat(high, ", "), colors.lightGray) end
+    u.put(2, h - foot, text:sub(1, w - 2), color)
+    local all = has(now, "other")
+    local foots = { { "ADD ORE", colors.blue, function() typing, hint, sure = "", nil, nil end },
+      { (all and "+" or "-") .. "EVERYTHING", all and colors.green or colors.gray, function() toggle("other") end } }
+    if not picked then foots[3] = { "SPLIT WORK", colors.purple, split } end
+    u.row(h - foot + 1, foot, foots)
+    u.show()
   end
 
-  local function draw(name, screen)
-    local t, mine, put, button, w, h = page(screen, "HIVE CONTROL v" .. BUILD)
-    local here = name == "term" and "computer" or "wall"
+  local function drawStats(name, screen)
+    local u = page(name, screen, "STATS")
+    local w, h, total = u.w, u.h, sum(book.life)
+    local sections = {}
+    for i, p in ipairs({ "ITEMS", "TURTLES", "LAST HOUR" }) do
+      sections[i] = { p, part == p and colors.blue or colors.gray, function() part = p end }
+    end
+    u.row(6, 2, sections)
+    local speed = perHour()
+    if u.free then u.put(2, 5, ("TOTAL %s items   %s"):format(short(total), speed and "+" .. short(speed) .. " per hour" or "measuring speed..."), colors.lime) end
+    local bx = 26
+    local bw = w - bx - 10
+    if part == "ITEMS" then
+      local names = {}
+      for n in pairs(book.life) do names[#names + 1] = n end
+      table.sort(names, function(p, q) if book.life[p] ~= book.life[q] then return book.life[p] > book.life[q] end return p < q end)
+      u.put(2, 9, "ITEM", colors.orange); u.put(18, 9, "COUNT", colors.orange); u.put(bx, 9, "SHARE", colors.orange); u.put(w - 8, 9, "PER HOUR", colors.orange)
+      if not names[1] then u.put(2, 11, "Nothing collected yet", colors.lightGray) end
+      local rows = h - 9
+      for i = 1, math.min(#names, rows) do
+        local n, y = names[i], 9 + i
+        if i == rows and #names > rows then u.put(2, y, ("...and %d more"):format(#names - rows + 1), colors.lightGray); break end
+        local k = book.life[n]
+        u.put(2, y, n:sub(1, 15)); u.put(18, y, short(k), colors.yellow)
+        u.bar(bx, y, bw, k / math.max(1, total), i % 2 == 1 and colors.green or colors.cyan, ("%.1f%%"):format(100 * k / math.max(1, total)))
+        local r = perHour(n)
+        u.put(w - 8, y, r and "+" .. short(r) or "...", r and r > 0 and colors.lime or colors.lightGray)
+      end
+    elseif part == "TURTLES" then
+      u.put(2, 9, "TURTLE", colors.orange); u.put(18, 9, "ITEMS", colors.orange); u.put(bx, 9, "SHARE", colors.orange); u.put(w - 8, 9, "WORKING", colors.orange)
+      for i, id in ipairs(sorted()) do
+        local y, k, t = 9 + i, book.by[id] or 0, track[id]
+        u.put(2, y, crew[id].name:sub(1, 15)); u.put(18, y, short(k), colors.yellow)
+        u.bar(bx, y, bw, k / math.max(1, total), i % 2 == 1 and colors.green or colors.cyan, ("%.1f%%"):format(100 * k / math.max(1, total)))
+        if t and t.time > 0 then u.put(w - 8, y, ("%d%%"):format(100 * t.busy / t.time), t.busy / t.time > 0.5 and colors.lime or colors.orange) end
+      end
+    else -- items per five minutes
+      local slots, peak = {}, 0
+      for i = 1, 12 do -- 12 is now
+        local late, early = samples[#samples - (12 - i) * 5], samples[#samples - (13 - i) * 5]
+        if late and not early and #samples - (12 - i) * 5 > 1 then early = samples[1] end
+        slots[i] = late and early and late.total - early.total or 0
+        peak = math.max(peak, slots[i])
+      end
+      local low, rows = h - 1, h - 11
+      local cw = math.floor((w - 2) / 12)
+      u.put(2, 9, "ITEMS EVERY 5 MINUTES", colors.orange); u.put(w - 12, 9, "best " .. short(peak), colors.lightGray)
+      for i, k in ipairs(slots) do
+        local x, tall = 2 + (i - 1) * cw, peak > 0 and math.ceil(k / peak * (rows - 1)) or 0
+        for row = 0, tall - 1 do u.put(x, low - row, (" "):rep(cw - 1), nil, i == 12 and colors.lime or colors.green) end
+        if k > 0 then u.put(x, low - tall, short(k):sub(1, cw)) end
+      end
+      u.put(2, h, "1 hour ago", colors.lightGray); u.put(w - 4, h, "now", colors.lightGray)
+      if #samples < 3 then u.put(2, 11, "Filling up, give it a few minutes", colors.lightGray) end
+    end
+    u.show()
+  end
+
+  local function drawAlerts(name, screen)
+    local u = page(name, screen, "ALERTS")
+    local w, h, y = u.w, u.h, 6
+    u.put(2, y, "RIGHT NOW", colors.orange)
+    for _, id in ipairs(sorted()) do
+      local c = crew[id]
+      local text = c.state:sub(1, 1) == "!" and c.state:sub(3) or os.clock() - c.at > 60 and "no signal for " .. span(os.clock() - c.at)
+      if text and y < h - 6 then y = y + 1; u.put(2, y, (c.name .. ": " .. text):sub(1, w - 2), colors.red) end
+    end
+    if y == 6 then y = 7; u.put(2, y, "All good, nothing needs you", colors.lime) end
+    y = y + 2
+    u.put(2, y, "EARLIER", colors.orange)
+    for _, a in ipairs(alerts) do
+      y = y + 1
+      if y > h - 3 then break end
+      u.put(2, y, a.at, colors.lightGray); u.put(8, y, a.text:sub(1, w - 8))
+    end
+    u.row(h - 1, 2, { { "CLEAR LIST", colors.blue, function() alerts = {} end } })
+    u.show()
+  end
+
+  local function drawSetup(name, screen)
+    local u = page(name, screen, "SETUP")
+    local w, h = u.w, u.h
+    local wood, walls = {}, {}
+    for i, k in ipairs(WOOD) do
+      local on = has(ores.wood, k)
+      wood[i] = { (on and "+" or "-") .. k, on and colors.green or colors.gray, function() toggleWood(k) end }
+    end
+    u.put(2, 6, "LUMBER brings logs, and:", colors.orange); u.row(7, 2, wood)
+    for i = 1, 4 do
+      walls[i] = { TABS[i], view.wall == TABS[i] and colors.blue or colors.gray, function() view.wall, ores.wall = TABS[i], TABS[i]; saveOres() end }
+    end
+    u.put(2, 10, "THE WALL shows:", colors.orange); u.row(11, 2, walls)
+    local old = outdated()
+    u.row(14, 3, { { old == 0 and "UP TO DATE" or updating and "UPDATING..." or ("UPDATE %d TURTLES"):format(old), old > 0 and colors.orange or colors.gray, function()
+      if old == 0 or updating then return end
+      updating, sentAt, batch, doneAt = true, {}, {}, nil
+      for id, c in pairs(crew) do if c.version and c.version ~= version then batch[id] = true end end
+    end }, { ores.mute and "SOUND: OFF" or "SOUND: ON", ores.mute and colors.gray or colors.green, function() ores.mute = not ores.mute; saveOres() end } })
+    u.put(2, 18, "Automatic updates: " .. (fs.exists("hive.url") and "on" or "off") .. "   GPS computer: " .. (here and "yes" or "no"), colors.lightGray)
     local env = peripheral.find("environment_detector")
     if env then
       local ok, line = pcall(function()
-        local sky = env.isThunder() and "Thunder" or env.isRaining() and "Rain" or "Clear"
-        return sky .. " | " .. env.getMoonName() .. " | " .. env.getBiome()
-          .. (env.isSlimeChunk() and " | slime chunk" or "")
+        return (env.isThunder() and "Thunder" or env.isRaining() and "Rain" or "Clear") .. ", " .. env.getMoonName() .. ", "
+          .. env.getBiome():gsub("^.*:", "") .. (env.isSlimeChunk() and ", slime chunk" or "")
       end)
-      if ok then put(2, 2, line:sub(1, w - 2), colors.lightBlue) end
+      if ok then u.put(2, 19, line:sub(1, w - 2), colors.lightBlue) end
     end
-    local top = env and 3 or 2 -- no detector, no weather line: use the row
-    button(2, top, " ALL GO ", colors.green, function() for id in pairs(crew) do order(id, "go") end end)
-    button(12, top, " ALL HOME ", colors.red, function() for id in pairs(crew) do order(id, "home") end end)
+    u.show()
+  end
 
-    local old = outdated()
-    button(24, top, " STATS ", colors.blue, function() stats[name == "term" and "computer" or "wall"] = true end)
-    button(32, top, " ORES ", colors.blue, function() ore.open[name == "term" and "computer" or "wall"] = true end)
-    if old > 0 and not updating then
-      button(39, top, " UPDATE " .. old .. " ", colors.orange, function()
-        updating, sentAt, batch, doneAt = true, {}, {}, nil
-        for id, c in pairs(crew) do if c.version and c.version ~= version then batch[id] = true end end
-      end)
+  local function drawAdd(name, screen)
+    local u = page(name, screen, "ORES")
+    local w, h = u.w, u.h
+    u.put(2, 6, "ADD: ", colors.orange)
+    u.put(7, 6, ((typing .. "_"):sub(-(w - 8)) .. (" "):rep(w)):sub(1, w - 8), colors.white, colors.gray)
+    local verdict, message = check(typing)
+    if typing == "" then message, verdict = "Type a name, or click one. Any version counts", "bad" end
+    if verdict == "unknown" and sure == typing then message = "Not an ore I know. Press Enter again to add it" end
+    u.put(2, 7, message:sub(1, w - 2), verdict == "ok" and colors.lime or verdict == "unknown" and colors.orange or colors.lightGray)
+    local list, want, all = {}, normal((typing:gsub("%s+-?%d+", ""):gsub("%s+$", ""):gsub("%s+", "_"))), {}
+    for n in pairs(KNOWN) do all[n] = true end
+    for n in pairs(BAND) do if n ~= "other" then all[n] = true end end
+    for n in pairs(ores.seen) do all[n] = true end
+    for n in pairs(all) do if n:find(want, 1, true) then list[#list + 1] = n end end
+    table.sort(list)
+    local x, y = 2, 9
+    for i, n in ipairs(list) do
+      if x + #n + 2 > w then x, y = 2, y + 1 end
+      if y > h - 5 then break end
+      u.big(x, y, #n + 2, 1, n, i % 2 == 1 and colors.gray or colors.blue, function() typing, sure = n, nil end)
+      x = x + #n + 2
     end
-    if updating then
-      local n, done, sum = 0, 0, 0
-      for id in pairs(batch) do
-        local k = step(id)
-        n, sum, done = n + 1, sum + k, done + (k == 4 and 1 or 0)
-      end
-      local frac = n > 0 and sum / (4 * n) or 1
-      local label = (done == n and "UPDATE DONE " or "UPDATING ") .. done .. "/" .. n .. " "
-      local size = math.max(5, math.min(30, w - #label - 8))
-      local fill = math.floor(frac * size + 0.5)
-      put(2, top + 1, label, colors.orange)
-      put(2 + #label, top + 1, ("#"):rep(fill), colors.white, colors.green) -- # and - so it reads on a gray monitor
-      put(2 + #label + fill, top + 1, ("-"):rep(size - fill), colors.white, colors.gray)
-      put(3 + #label + size, top + 1, math.floor(frac * 100) .. "%")
-    end
-    local x, y, bar = 2, top + 2, 6
-    put(2, y, typing and "Type the ore on the main computer" or hint or "MINERS: click ORES, or a miner's name", colors.orange)
-    local lumber = false
-    for _, c in pairs(crew) do if c.wood then lumber = true end end
-    if lumber then
-      y = y + 2; x = 15
-      put(2, y, "LUMBER: logs", colors.orange)
-      for _, k in ipairs(WOOD) do
-        local on = has(ores.wood, k)
-        button(x, y, (on and "+" or "-") .. k, on and colors.green or colors.gray, function() toggleWood(k) end)
-        x = x + #k + 2
+    if ores.custom[1] then
+      u.put(2, h - 3, "Click to remove:", colors.orange)
+      x = 19
+      for i, word in ipairs(ores.custom) do
+        local n = label(word)
+        if x + #n + 2 > w then break end
+        u.big(x, h - 3, #n + 2, 1, n, i % 2 == 1 and colors.red or colors.magenta, function() drop(n) end)
+        x = x + #n + 2
       end
     end
-    y = y + 2
-    y = y + 1 -- room for the column names
-    local gap = h >= 19 + 2 * #sorted() and 2 or 1
-    local stateW = math.max(8, w - 12 - bar - 5 - 8)
-    if not next(crew) then put(2, y, "Waiting for turtles...", colors.lightGray)
-    else
-      put(2, y - 1, "TURTLE", colors.orange); put(14, y - 1, "STATUS", colors.orange)
-      put(w - 7 - bar, y - 1, "FUEL", colors.orange); put(w - 5, y - 1, "SEND", colors.orange)
-    end
-    for _, id in ipairs(sorted()) do
-      local c = crew[id]
-      local lost = os.clock() - c.at > 15
-      local status = c.state
-      if not c.version then status = "OLD: reload me"
-      elseif updating and batch[id] and c.state:sub(1, 1) ~= "!" then
-        status = "Update: " .. STEPS[step(id)]
-        if step(id) < 4 and c.refused then status = "Update refused: " .. c.refused end
-        if step(id) == 3 and lost then status = "Update: not back, open it" end
-      end
-      local bad = c.state:sub(1, 1) == "!"
-      if c.ores then button(2, y, c.name:sub(1, 11), colors.blue, function() picked = id; ore.open[here] = true end)
-      else put(2, y, c.name:sub(1, 11), colors.yellow) end
-      if gap == 2 and c.ores then put(14, y + 1, oresOf(id):gsub("@%S+", ""):gsub(" ", ", "):sub(1, w - 15), colors.lightGray) end
-      put(14, y, ((lost and ("(no signal %ds) "):format(os.clock() - c.at) or "") .. status):sub(1, stateW),
-        lost and colors.gray or bad and colors.red or colors.white)
-      local frac = math.min(1, c.fuel / 2000)
-      local full, fx = math.floor(frac * bar + 0.5), w - 7 - bar
-      put(fx, y, (" "):rep(bar), nil, colors.gray)
-      local shade = frac > 0.5 and colors.green or frac > 0.2 and colors.orange or colors.red
-      local text = ("%d%%"):format(frac * 100)
-      text = (" "):rep(math.floor((bar - #text) / 2)) .. text
-      text = text .. (" "):rep(bar - #text)
-      put(fx, y, text:sub(1, full), colors.white, shade)
-      put(fx + full, y, text:sub(full + 1), colors.white, colors.gray)
-      local cur = want[id] or c.order
-      button(w - 5, y, cur == "go" and " HOME" or "  GO ", cur == "go" and colors.red or colors.green,
-        function() order(id, cur == "go" and "home" or "go") end)
-      y = y + gap
-    end
-    y = y + 2 - gap
-    y = y + 1
-    if alerts[1] then put(2, y, "ALERTS", colors.orange) end
-    for i, a in ipairs(alerts) do put(2, y + i, a:sub(1, w - 2), i == 1 and colors.white or colors.lightGray) end
-    t.setVisible(true)
-    buttons[name] = mine
+    u.row(h - 1, 2, { { "ADD IT", verdict == "bad" and colors.gray or colors.green, submit }, { "CANCEL", colors.red, function() typing, sure = nil, nil end } })
+    u.show()
   end
 
   -- Older copies could take another turtle for the control room and then ignore this one. They only
@@ -535,20 +652,18 @@ if job == "base" then
     end
   end
 
+  local DRAW = { TURTLES = drawTurtles, ORES = drawOres, STATS = drawStats, ALERTS = drawAlerts, SETUP = drawSetup }
   local function drawAll()
-    if typing then drawAdd("term", term.current())
-    elseif stats.computer then drawStats("term", term.current())
-    elseif ore.open.computer then drawOres("term", term.current())
-    else draw("term", term.current()) end
+    local show = typing and drawAdd or DRAW[view.term]
+    show("term", term.current())
     for _, m in ipairs({ peripheral.find("monitor") }) do
-      local pick = 0.5 -- biggest text that still fits the table, worked out without touching the screen
+      local pick = 0.5 -- biggest text that still fits a page, worked out without touching the screen
       local now, w, h = m.getTextScale(), m.getSize()
       for _, s in ipairs({ 2, 1.5, 1 }) do
-        if w * now / s >= 51 and h * now / s >= 19 + 2 * #sorted() then pick = s; break end
+        if w * now / s >= 51 and h * now / s >= 19 then pick = s; break end
       end
       if pick ~= now then m.setTextScale(pick) end
-      local show = stats.wall and drawStats or ore.open.wall and drawOres or draw
-      show(peripheral.getName(m), m)
+      DRAW[view.wall](peripheral.getName(m), m)
     end
   end
 
@@ -564,7 +679,10 @@ if job == "base" then
         elseif os.clock() - doneAt > 15 then updating = false end
       end
       local ok, err = pcall(drawAll) -- a monitor being broken or replaced must not stop the control room
-      if not ok and err == "Terminated" then error(err, 0) end
+      if not ok then
+        if err == "Terminated" then error(err, 0) end
+        term.setBackgroundColor(colors.black); term.setTextColor(colors.red); term.setCursorPos(1, 1); print("Screen error: " .. tostring(err))
+      end
       local timer = os.startTimer(1)
       repeat local ev, id = os.pullEvent() until ev == "hive_draw" or (ev == "timer" and id == timer)
     end
@@ -575,7 +693,12 @@ if job == "base" then
       if ev == "modem_message" and here and b == GPS and d == "PING" and distance then
         peripheral.call(a, "transmit", c, GPS, here)
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.state then
-        b.at = os.clock(); crew[a] = b
+        b.at = os.clock()
+        local before = crew[a]
+        if before and before.state:sub(1, 1) == "!" and b.state:sub(1, 1) ~= "!" then seen[a .. before.state] = nil end -- solved: may be reported again
+        crew[a] = b
+        follow(a, b)
+        if b.got then count(a, b.got) end
         if want[a] == b.order then want[a] = nil end
         if want[a] then rednet.send(a, { order = want[a] }, PROTO) end
         if b.ores and b.ores ~= oresOf(a) then rednet.send(a, { ores = oresOf(a) }, PROTO) end
@@ -586,7 +709,7 @@ if job == "base" then
           sentAt[a] = os.clock(); rednet.send(a, { code = code }, PROTO)
           if not b.boss then sendAsCrew(a, { code = code }) end
         end
-        if b.state:sub(1, 1) == "!" then alert(a .. b.state, b.name .. ": " .. b.state:sub(2)) end
+        if b.state:sub(1, 1) == "!" then alert(a .. b.state, b.name .. ": " .. b.state:sub(3)) end
         for _, f in ipairs(b.finds or {}) do alert(f, f) end
         for n in pairs(b.seen or {}) do if not ores.seen[n] then ores.seen[n] = true; saveOres() end end
       elseif typing and (ev == "char" or ev == "paste") then
@@ -598,7 +721,7 @@ if job == "base" then
       elseif ev == "monitor_touch" or ev == "mouse_click" then
         hint = nil
         for _, btn in ipairs(buttons[ev == "mouse_click" and "term" or a] or {}) do
-          if b >= btn[1] and b <= btn[2] and c == btn[3] then btn[4](); os.queueEvent("hive_draw"); chime(6); break end
+          if b >= btn[1] and b <= btn[2] and c >= btn[3] and c <= btn[4] then btn[5](); os.queueEvent("hive_draw"); chime(6); break end
         end
       end
     end
@@ -623,8 +746,16 @@ if job == "base" then
       sleep(60)
     end
   end
+  local function clerk() while true do sample(); sleep(60) end end
   chime(12)
-  parallel.waitForAny(painter, listener, fetcher)
+  local ok, err = pcall(parallel.waitForAny, painter, listener, fetcher, clerk)
+  if not ok and err ~= "Terminated" then -- keep looking for a repaired version, whatever went wrong
+    term.setBackgroundColor(colors.black); term.clear(); term.setCursorPos(1, 1)
+    print("The control room stopped: " .. tostring(err))
+    print("Waiting for a repaired version. Hold Ctrl+T and type hive base to try again.")
+    typing = nil
+    fetcher()
+  end
   return
 end
 
