@@ -12,7 +12,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 24 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 25 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -235,6 +235,17 @@ if job == "base" then
   if fs.exists("hive.stats") then
     local f = fs.open("hive.stats", "r"); local t = textutils.unserialize(f.readAll()); f.close()
     if type(t) == "table" and t.life and t.by and t.last then book = t end
+  end
+  book.lava = book.lava or {}
+  local function countLava(list) -- the same pool seen by several miners is one pool
+    for _, l in ipairs(list) do
+      local known
+      for _, k in ipairs(book.lava) do
+        if math.abs(l.x - k.x) <= 16 and math.abs(l.z - k.z) <= 16 and math.abs(l.y - k.y) <= 8 then known = k; break end
+      end
+      if known then known.n = math.max(known.n, l.n)
+      else table.insert(book.lava, { x = l.x, y = l.y, z = l.z, n = l.n }) end
+    end
   end
   local samples = {} -- one copy of the totals per minute, for the last hour
   local track = {} -- per turtle: progress, speed and working time since this screen started
@@ -527,7 +538,7 @@ if job == "base" then
     local u = page(name, screen, "STATS")
     local w, h, total = u.w, u.h, sum(book.life)
     local sections = {}
-    for i, p in ipairs({ "ITEMS", "TURTLES", "LAST HOUR" }) do
+    for i, p in ipairs({ "ITEMS", "TURTLES", "LAST HOUR", "LAVA" }) do
       sections[i] = { p, part == p and colors.blue or colors.gray, function() part = p end }
     end
     u.row(6, 2, sections)
@@ -550,6 +561,24 @@ if job == "base" then
         u.bar(bx, y, bw, k / math.max(1, total), i % 2 == 1 and colors.green or colors.cyan, ("%.1f%%"):format(100 * k / math.max(1, total)))
         local r = perHour(n)
         u.put(w - 8, y, r and "+" .. short(r) or "...", r and r > 0 and colors.lime or colors.lightGray)
+      end
+    elseif part == "LAVA" then
+      local pools = {}
+      for _, l in ipairs(book.lava) do
+        if not l.gone then pools[#pools + 1] = { l = l, far = here and math.sqrt((l.x - here[1]) ^ 2 + (l.z - here[3]) ^ 2) or 0 } end
+      end
+      table.sort(pools, function(p, q) if p.far ~= q.far then return p.far < q.far end return p.l.n > q.l.n end)
+      u.put(2, 8, "X      Y     Z", colors.orange); u.put(22, 8, "SEEN", colors.orange); u.put(29, 8, here and "FROM HERE" or "", colors.orange); u.put(w - 6, 8, "HIDE", colors.orange)
+      if not pools[1] then u.put(2, 10, "No lava found yet. Miners mark it as they pass", colors.lightGray) end
+      for i = 1, math.min(#pools, h - 8) do
+        local l, y = pools[i].l, 8 + i
+        u.put(2, y, ("%-6d %-5d %d"):format(l.x, l.y, l.z)); u.put(22, y, short(l.n), colors.orange)
+        if here then
+          local ew, ns = l.x - here[1], l.z - here[3]
+          local way = (math.abs(ns) * 2 > math.abs(ew) and (ns > 0 and "S" or "N") or "") .. (math.abs(ew) * 2 > math.abs(ns) and (ew > 0 and "E" or "W") or "")
+          u.put(29, y, ("%d %s"):format(pools[i].far, way), colors.lightBlue)
+        end
+        u.big(w - 6, y, 6, 0, "x", i % 2 == 1 and colors.red or colors.brown, function() l.gone = true end)
       end
     elseif part == "TURTLES" then
       u.put(2, 8, "TURTLE", colors.orange); u.put(18, 8, "ITEMS", colors.orange); u.put(bx, 8, "SHARE", colors.orange); u.put(w - 8, 8, "WORKING", colors.orange)
@@ -729,6 +758,7 @@ if job == "base" then
         crew[a] = b
         follow(a, b)
         if b.got then count(a, b.got) end
+        if b.lava then countLava(b.lava) end
         if want[a] == b.order then want[a] = nil end
         if want[a] then rednet.send(a, { order = want[a] }, PROTO) end
         if b.ores and b.ores ~= oresOf(a) then rednet.send(a, { ores = oresOf(a) }, PROTO) end
@@ -1017,7 +1047,7 @@ local function worthy(slot) -- ores, gems, your own filters and tools; everythin
   local i = turtle.getItemDetail(slot, true)
   if st.keep[i.name] or i.name:find("^computercraft:") or i.name:find("^advancedperipherals:") or i.name:find("pickaxe") then return true end
   if JUNK[i.name] then return false end
-  if isOre(i) or i.name:find("raw_") or i.name:find("coal") or custom(i) then return true end
+  if isOre(i) or i.name:find("raw_") or i.name:find("coal") or i.name:find("bucket") or custom(i) then return true end
   for t in pairs(i.tags or {}) do
     if t:find("^c:ores") or t:find("^c:raw_materials") or t:find("^c:gems") or t:find("^c:dusts") then return true end
   end
@@ -1029,7 +1059,9 @@ function toss() -- throw rubbish out on the spot, keeping one stack of blocks to
     if JUNK[n] and not spare then spare = true else turtle.drop() end
   end)
 end
-local function isCoal(n) return n == "minecraft:coal" or n == "minecraft:charcoal" or n == "minecraft:coal_block" end
+local FUEL = { ["minecraft:coal"] = true, ["minecraft:charcoal"] = true, ["minecraft:coal_block"] = true,
+  ["minecraft:lava_bucket"] = true, ["minecraft:blaze_rod"] = true }
+local function isFuel(n) return FUEL[n] end
 local BRANCHY = { acacia_sapling = true, cherry_sapling = true, dark_oak_sapling = true, pale_oak_sapling = true, mangrove_propagule = true }
 local function goodSapling(n) -- grows from one sapling into a trunk the turtle can cut
   return n:find("sapling") ~= nil and not BRANCHY[(n:gsub("^.*:", ""))]
@@ -1042,7 +1074,7 @@ local function tossWood() -- beside the lane, on the side without trees, so it i
   face(3)
   each(function(n)
     local kind = n:find("sapling") and "saplings" or n == "minecraft:stick" and "sticks" or n == "minecraft:apple" and "apples" or "other"
-    if n:find("_log$") or isCoal(n) or n:find("pickaxe") or n:find("^computercraft:") or n:find("^advancedperipherals:") then return end
+    if n:find("_log$") or isFuel(n) or n:find("bucket") or n:find("pickaxe") or n:find("^computercraft:") or n:find("^advancedperipherals:") then return end
     if roofBlock(n) and not blocks then blocks = true; return end -- for the roofs above oak saplings
     if has(st.wood, kind) then return end
     if kind == "saplings" and not spareSaplings then spareSaplings = true; return end -- always keep a stack to replant
@@ -1052,7 +1084,7 @@ end
 local function hasRoom() for s = 1, 16 do if turtle.getItemCount(s) == 0 then return true end end end
 local function burn(goal, logs)
   each(function(n)
-    if isCoal(n) or (logs and n:find("_log$")) then
+    if isFuel(n) or (logs and n:find("_log$")) then
       while fuel() < goal and turtle.refuel(1) do end
     end
   end)
@@ -1080,20 +1112,20 @@ local function service() -- at the dock: unload and refuel
   local function hasTop() return peripheral.hasType("top", "inventory") end
   if st.out and st.job == "mine" and hasTop() then -- mined coal goes on top, so count it here
     each(function(n)
-      if isCoal(n) then local k = n:gsub("^.*:", ""):gsub("_", " "); st.got[k] = (st.got[k] or 0) + turtle.getItemCount() end
+      if isFuel(n) then local k = n:gsub("^.*:", ""):gsub("_", " "); st.got[k] = (st.got[k] or 0) + turtle.getItemCount() end
     end)
     st.out = false; save()
   end
   burn(GOAL)
   if fuel() < MIN and hasTop() then turtle.suckUp(); burn(GOAL) end
   if st.job == "tree" then burn(MIN, true) end -- no coal left: live off our own logs
-  if hasTop() then each(function(n) if isCoal(n) then turtle.dropUp() end end) end
+  if hasTop() then each(function(n) if isFuel(n) then turtle.dropUp() end end) end
   face(2)
   while not peripheral.hasType("front", "inventory") do
     if pending then return end -- an update never waits for a chest or fuel
     say("! No storage chest behind the dock"); sleep(5)
   end
-  local kept, keptLogs, keptBlocks
+  local kept, keptLogs, keptBlocks, keptBuckets
   local seedStacks = 0
   local function supply(n) -- what a farm turtle needs to keep on board
     if n == seedItem() then
@@ -1106,6 +1138,7 @@ local function service() -- at the dock: unload and refuel
   each(function(n)
     if not kept and (st.job == "tree" and goodSapling(n) or st.job == "mine" and JUNK[n]) then kept = true; return end
     if st.job == "farm" and supply(n) then return end
+    if st.job == "mine" and not keptBuckets and n == "minecraft:bucket" then keptBuckets = true; return end -- to scoop lava with
     if st.job == "tree" and not keptBlocks and roofBlock(n) then keptBlocks = true; return end
     if st.job == "tree" and not keptLogs and fuel() < 1500 and n:find("_log$") then keptLogs = true; return end -- spare fuel, only when it runs low
     local had = turtle.getItemCount()
@@ -1121,7 +1154,7 @@ local function service() -- at the dock: unload and refuel
     burn(GOAL, st.job == "tree")
     if fuel() < MIN then say("! Needs fuel: put coal in my inventory or the top chest"); sleep(5) end
   end
-  if hasTop() then each(function(n) if isCoal(n) then turtle.dropUp() end end) end
+  if hasTop() then each(function(n) if isFuel(n) then turtle.dropUp() end end) end
 end
 
 -- Follow connected blocks. rule(block, a, b, y) returns "enter", "dig" or nil
@@ -1130,12 +1163,48 @@ local function veinCheck()
   local ok, why = pcall(check)
   if not ok then st.vein = path; save(); error(why, 0) end
 end
+-- Lava: remember where it is, and burn it on the spot when there is an empty bucket on board
+local function lava(b, d)
+  if not (b.state and b.state.level == 0) then return end -- flowing lava cannot be scooped
+  if st.home then
+    local a, r, y = cell(d)
+    local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
+    local x, z, known = st.home.x + a * f[1] + r * s[1], st.home.z + a * f[2] + r * s[2], nil
+    y = y + st.home.y
+    st.lava = st.lava or {}
+    for _, l in ipairs(st.lava) do
+      if math.abs(l.x - x) <= 16 and math.abs(l.z - z) <= 16 and math.abs(l.y - y) <= 8 then known = l; break end
+    end
+    if known then known.n = known.n + 1
+    else table.insert(st.lava, 1, { x = x, y = y, z = z, n = 1 }); st.lava[21] = nil end
+  end
+  local limit = turtle.getFuelLimit()
+  if limit == "unlimited" then return end
+  local slot, empty = nil, 0
+  for s = 1, 16 do
+    local i = turtle.getItemDetail(s)
+    if i and i.name == "minecraft:bucket" then slot, empty = slot or s, empty + i.count end
+  end
+  if not slot then return end
+  local hungry = fuel() < math.min(10000, limit - 1000)
+  if not hungry and empty < 2 and fuel() > limit - 1000 then return end -- full: leave the lava for later
+  if not hungry and empty > 1 and not hasRoom() then return end
+  turtle.select(slot)
+  if turtle["place" .. SFX[d]]() and (hungry or empty < 2) then -- otherwise keep the full bucket and bring it home
+    for s = 1, 16 do
+      local i = turtle.getItemDetail(s)
+      if i and i.name == "minecraft:lava_bucket" then turtle.select(s); turtle.refuel(1); break end
+    end
+  end
+  turtle.select(1)
+end
 local function follow(rule, depth, mode)
   if depth == 0 then dug = 0 end
   local function try(d)
     local ok, blk = turtle["inspect" .. SFX[d]]()
     if not ok then return end
     if isRare(blk) then return note(blk, d) end
+    if st.job == "mine" and blk.name == "minecraft:lava" then return lava(blk, d) end
     if st.job == "mine" and isOre(blk) then st.seen[normal(blk.name)] = true end
     local r = rule(blk, cell(d))
     if r == "dig" then turtle["dig" .. SFX[d]]()
@@ -1215,6 +1284,7 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
       face(a > st.a and 0 or 2)
       check()
       local ok, ahead = turtle.inspect()
+      if ok and ahead.name == "minecraft:lava" then lava(ahead, "forward") end
       local hit = ok and ore(ahead, 0, 0, st.y) ~= nil
       travel()
       if st.y < st.level then move("up", 2) end -- back up after passing below something
@@ -1599,7 +1669,7 @@ local function radio()
       local f = fuel()
       local where = st.y0 and state:find("^Tunnel") and (" Y" .. st.y0 + st.y) or ""
       rednet.broadcast({ name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
-        fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got,
+        fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
         wood = st.job == "tree" and st.wood or nil, boss = st.base, refused = refused }, PROTO)
       local stop = os.clock() + 2
