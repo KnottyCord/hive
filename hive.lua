@@ -12,7 +12,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 25 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 26 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -243,7 +243,7 @@ if job == "base" then
       for _, k in ipairs(book.lava) do
         if math.abs(l.x - k.x) <= 16 and math.abs(l.z - k.z) <= 16 and math.abs(l.y - k.y) <= 8 then known = k; break end
       end
-      if known then known.n = math.max(known.n, l.n)
+      if known then known.n, known.x, known.y, known.z = math.max(known.n, l.n), l.x, l.y, l.z
       else table.insert(book.lava, { x = l.x, y = l.y, z = l.z, n = l.n }) end
     end
   end
@@ -1105,9 +1105,20 @@ local function check(reserve)
 end
 
 local function seedItem() return CROPS[st.crop] and CROPS[st.crop][1] or st.crop end
+local function emptyBucket()
+  for s = 1, 16 do local i = turtle.getItemDetail(s); if i and i.name == "minecraft:bucket" then return true end end
+  return false
+end
+local function canHunt() return st.job == "mine" and st.y0 and not st.all and not st.dry and turtle.getFuelLimit() ~= "unlimited" end
 local function service() -- at the dock: unload and refuel
   local far = st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or st.job == "farm" and 45 * st.size + 60 or 0
   local MIN = 1000 + 2 * far -- enough for a round trip to the far end plus one deep shaft
+  if canHunt() then
+    if not emptyBucket() and fuel() < turtle.getFuelLimit() - 1000 then -- turn a full bucket into the empty one we need
+      each(function(n) if n == "minecraft:lava_bucket" and not emptyBucket() then turtle.refuel(1) end end)
+    end
+    if emptyBucket() then MIN = 700 end -- enough to go down and look for lava
+  end
   local GOAL = MIN + 1000
   local function hasTop() return peripheral.hasType("top", "inventory") end
   if st.out and st.job == "mine" and hasTop() then -- mined coal goes on top, so count it here
@@ -1175,7 +1186,7 @@ local function lava(b, d)
     for _, l in ipairs(st.lava) do
       if math.abs(l.x - x) <= 16 and math.abs(l.z - z) <= 16 and math.abs(l.y - y) <= 8 then known = l; break end
     end
-    if known then known.n = known.n + 1
+    if known then known.n, known.x, known.y, known.z, known.dry = known.n + 1, x, y, z, nil -- the last block seen has the best chance of having more around it
     else table.insert(st.lava, 1, { x = x, y = y, z = z, n = 1 }); st.lava[21] = nil end
   end
   local limit = turtle.getFuelLimit()
@@ -1279,8 +1290,9 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
     goY(st.level)
   end
   path = {}
-  local function drive(a) -- one tunnel; up, ahead and down are seen without turning
+  local function drive(a, stop) -- one tunnel; up, ahead and down are seen without turning
     while st.a ~= a do
+      if stop and stop() then return true end
       face(a > st.a and 0 or 2)
       check()
       local ok, ahead = turtle.inspect()
@@ -1289,6 +1301,72 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
       travel()
       if st.y < st.level then move("up", 2) end -- back up after passing below something
       follow(ore, 0, not hit and "ends" or nil)
+    end
+  end
+  -- Lava hunt: when fuel gets low, fetch a full tank from the depth where caves are filled with lava
+  local function full() return fuel() > turtle.getFuelLimit() - 1000 end
+  local function inside(a, b) return a >= 1 and a <= st.length + 2 and b >= st.shift - 2 and b <= st.shift + st.size + 1 end -- stay where chunks are loaded
+  local function isLava(ok, b) return ok and b.name == "minecraft:lava" and b.state and b.state.level == 0 end
+  local function drink(depth) -- empty the pool around us, deeper and deeper, until the tank is full
+    check()
+    local function try(d)
+      if full() then return end
+      local ok, b = turtle["inspect" .. SFX[d]]()
+      if not isLava(ok, b) then return end
+      lava(b, d)
+      local a, c = cell(d)
+      if not full() and depth < 12 and inside(a, c) and move(d) then
+        drink(depth + 1)
+        if d == "up" then must("down") elseif d == "down" then must("up") else back() end
+      end
+    end
+    try("up"); try("down")
+    for _ = 1, 4 do try("forward"); turn(true) end
+  end
+  local function sip() -- used at every step of the search: true when the tank is full
+    for _, d in ipairs({ "forward", "up", "down" }) do
+      if isLava(turtle["inspect" .. SFX[d]]()) then drink(0); break end
+    end
+    return full()
+  end
+  if canHunt() and fuel() < 5000 and -55 - st.y0 <= ceil then
+    if not emptyBucket() then say("! Give me an empty bucket to fetch lava"); sleep(4)
+    else
+      say("Lava hunt")
+      if st.home then
+        local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
+        for _, l in ipairs(st.lava or {}) do -- pools we know in our own area first
+          local dx, dz, y = l.x - st.home.x, l.z - st.home.z, l.y - st.home.y
+          local a, b = dx * f[1] + dz * f[2], dx * s[1] + dz * s[2]
+          if not l.dry and not full() and inside(a, b) and y <= ceil then
+            local before = fuel()
+            goB(st.shift); goA(0); goB(0)
+            st.level = y; save(); goY(y)
+            goB(b); goA(a)
+            drink(0)
+            if fuel() <= before + 500 then l.dry = true end
+          end
+        end
+      end
+      local lanes = math.max(2, math.ceil(st.size / 3))
+      st.hunt = st.hunt or 0
+      if not full() then
+        goB(st.shift); goA(0); goB(0)
+        st.level = -55 - st.y0; save(); goY(st.level)
+        goB(st.shift); goA(1)
+      end
+      while not full() and st.hunt < lanes do
+        goB(st.shift + math.min(st.size - 1, st.hunt * 3))
+        if drive(st.length, sip) then break end
+        goB(st.shift + math.min(st.size - 1, st.hunt * 3 + 3))
+        if drive(1, sip) then break end
+        st.hunt = st.hunt + 2; save()
+      end
+      if st.hunt >= lanes and not full() and fuel() < 5000 then
+        st.dry = true; save()
+        say("! No lava in my area, I will use coal"); sleep(4)
+      end
+      goB(st.shift); goA(0); goB(0)
     end
   end
   while st.next <= total do
@@ -1667,7 +1745,7 @@ local function radio()
   while true do
     if rednet.isOpen() then
       local f = fuel()
-      local where = st.y0 and state:find("^Tunnel") and (" Y" .. st.y0 + st.y) or ""
+      local where = st.y0 and (state:find("^Tunnel") or state:find("^Lava")) and (" Y" .. st.y0 + st.y) or ""
       rednet.broadcast({ name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
