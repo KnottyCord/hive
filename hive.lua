@@ -2,6 +2,9 @@
 --   hive base [x y z]    control room (computer + monitors + speakers + modem); with its own coordinates it is a GPS host too
 --   hive farm crop [plots] farm turtle: wheat, carrot, potato, beetroot, melon, pumpkin or a full seed id
 --                        plots of 9x9: 4 is a line of four straight ahead, 3x3 is a square (ahead x right)
+--                        wheat,carrot,melon gives every plot its own crop, in turn; the FARM page changes them later
+--   hive ranch animal [size] [keep]  breeds cow, sheep, pig, chicken or goat in a fenced pen (5x5), keeps 8 adults
+--   hive tank            brings lava or coal from the chest behind it to every turtle that runs low (needs the GPS)
 --   hive tree [trees]    tree farm turtle, default 8 trees
 --   hive mine [width] [depth] [length] [all]  ore miner, default 16 wide, 20 blocks under the dock, 64 long
 --                        add "shift 14" to dig 14 blocks further right, so that docks can stand side by side
@@ -12,7 +15,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 28 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 29 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -55,6 +58,15 @@ for n in ("cobblestone cobbled_deepslate stone deepslate dirt grass_block gravel
 end
 local WOOD = { "saplings", "sticks", "apples", "other" } -- what lumber turtles may bring home besides logs
 local function has(list, ore) return (" " .. list .. " "):find(" " .. ore .. " ", 1, true) ~= nil end
+
+local CROPS = { -- seed item, age when ripe, the fruit for crops that grow it next to a stem, and the plant itself
+  wheat = { "minecraft:wheat_seeds", 7, nil, "wheat" }, carrot = { "minecraft:carrot", 7, nil, "carrots" },
+  potato = { "minecraft:potato", 7, nil, "potatoes" }, beetroot = { "minecraft:beetroot_seeds", 3, nil, "beetroots" },
+  melon = { "minecraft:melon_seeds", 7, "minecraft:melon", "melon_stem" },
+  pumpkin = { "minecraft:pumpkin_seeds", 7, "minecraft:pumpkin", "pumpkin_stem" },
+}
+local FOOD = { cow = "wheat", sheep = "wheat", goat = "wheat", pig = "carrot", chicken = "wheat_seeds" }
+local function words(text) local t = {}; for w in text:gmatch("%S+") do t[#t + 1] = w end return t end
 
 -- Our own source and a fingerprint of it, so the control room can spot and update old copies
 local PROGRAM = shell.getRunningProgram()
@@ -128,6 +140,7 @@ if job == "base" then
     local t = textutils.unserialize(text)
     if type(t) == "table" and t.all and t.one then ores = t; ores.custom, ores.seen = t.custom or {}, t.seen or {}; ores.wood = t.wood or "saplings" end
   end
+  ores.farm = ores.farm or {} -- crops per farm turtle, one word per plot
   local function oresOf(id) return id and ores.one[id] or ores.all end
   local function filters() -- built-in ones, then your own
     local list = {}
@@ -297,8 +310,10 @@ if job == "base" then
   local function span(s) return s >= 5400 and ("%.0fh"):format(s / 3600) or ("%.0fmin"):format(math.max(1, s / 60)) end
 
   ---- Screen. Every page is drawn hidden and shown in one go, so nothing flickers.
-  local TABS = { "TURTLES", "ORES", "STATS", "ALERTS", "SETUP" }
+  local TABS = { "TURTLES", "ORES", "FARM", "STATS", "ALERTS", "SETUP" }
   local view = { term = "TURTLES", wall = ores.wall or "TURTLES" }
+  local store, stockPage = nil, 0 -- what the storage system holds, refreshed by stocker()
+  local farmAt, plotAt = 0, nil -- farm turtle and plot chosen on the FARM page, nil = every plot
   local part, turnPage = "ITEMS", 0 -- section of the STATS page, page of the turtle list
   local function miners()
     local ids = {}
@@ -366,7 +381,7 @@ if job == "base" then
     for _, c in pairs(crew) do if c.state:sub(1, 1) == "!" then trouble = trouble + 1 end end
     for i, tab in ipairs(TABS) do
       local behind = tab == "SETUP" and not updating and outdated() or 0
-      local text = tab == "ALERTS" and trouble > 0 and "ALERTS " .. trouble or behind > 0 and "UPDATE " .. behind or tab
+      local text = tab == "ALERTS" and trouble > 0 and "ALERT " .. trouble or behind > 0 and "UPDATE" or tab
       local on = tab == active
       tabs[i] = { text, on and colors.white or tab == "ALERTS" and trouble > 0 and colors.red or behind > 0 and colors.orange or colors.gray, function()
         typing, sure, view[u.here] = nil, nil, tab
@@ -397,8 +412,10 @@ if job == "base" then
     local gap = pages == 1 and #ids > 1 and math.max(2, math.min(4, math.floor(room / (#ids - 1)))) or 2
     local pad = gap - 1
     local sx, fx, bx = 14, w - 17, w - 9
+    local cx = w >= 70 and fx - 9 or nil -- room for a column with the chests
     if u.free then
       u.put(2, 4, "TURTLE", colors.orange); u.put(sx, 4, "STATUS", colors.orange)
+      if cx then u.put(cx, 4, "CHEST", colors.orange) end
       u.put(fx, 4, "FUEL", colors.orange); u.put(bx + 1, 4, "SEND", colors.orange)
     end
     if not ids[1] then u.put(2, 7, "Waiting for turtles...", colors.lightGray) end
@@ -417,7 +434,7 @@ if job == "base" then
       if c.ores then
         u.big(2, y, 11, pad, c.name, odd and colors.blue or colors.cyan, function() picked = id; view[u.here] = "ORES" end)
       else u.big(2, y, 11, pad, c.name, odd and colors.gray or colors.brown, function() part = "TURTLES"; view[u.here] = "STATS" end) end
-      local sw = fx - sx - 1
+      local sw = (cx or fx) - sx - 1
       local rest = ""
       if #status > sw then
         local cut = status:sub(1, sw + 1):match("^.*() ") or sw + 1 -- break at a space
@@ -425,11 +442,13 @@ if job == "base" then
       end
       u.put(sx, y, status:sub(1, sw), lost and colors.lightGray or bad and colors.red or colors.white)
       if bad and not lost then u.put(sx, y + 1, rest:sub(1, sw), colors.red) -- the rest of the message
+      elseif not cx and c.box and c.box >= 0.8 then u.put(sx, y + 1, ("Chest %d%% full"):format(c.box * 100), colors.orange)
       elseif t.done then
         local note = ("%d%%"):format(t.done * 100)
         if t.left and not resting(c.state) then note = note .. "  " .. span(t.left) .. " left" end
         u.bar(sx, y + 1, sw, t.done, colors.purple, note)
       else u.put(sx, y + 1, (c.ores and oresOf(id):gsub("@%S+", ""):gsub(" ", ", ") or ""):sub(1, sw), colors.lightGray) end
+      if cx and c.box then u.bar(cx, y, 7, c.box, c.box >= 0.9 and colors.red or c.box >= 0.7 and colors.orange or colors.green, ("%d%%"):format(c.box * 100), pad) end
       local fuel = math.min(1, c.fuel / 2000)
       local shade = fuel > 0.5 and colors.green or fuel > 0.2 and colors.orange or colors.red
       u.bar(fx, y, 7, fuel, shade, ("%d%%"):format(fuel * 100), pad)
@@ -538,7 +557,7 @@ if job == "base" then
     local u = page(name, screen, "STATS")
     local w, h, total = u.w, u.h, sum(book.life)
     local sections = {}
-    for i, p in ipairs({ "ITEMS", "TURTLES", "LAST HOUR", "LAVA" }) do
+    for i, p in ipairs({ "ITEMS", "TURTLES", "LAST HOUR", "LAVA", "STORAGE" }) do
       sections[i] = { p, part == p and colors.blue or colors.gray, function() part = p end }
     end
     u.row(6, 2, sections)
@@ -580,6 +599,25 @@ if job == "base" then
         end
         u.big(w - 6, y, 6, 0, "x", i % 2 == 1 and colors.red or colors.brown, function() l.gone = true end)
       end
+    elseif part == "STORAGE" then
+      if not store then
+        u.put(2, 9, "No storage system connected.", colors.lightGray)
+        u.put(2, 10, "Put an RS Bridge or ME Bridge (Advanced", colors.lightGray)
+        u.put(2, 11, "Peripherals) against this computer, on your network", colors.lightGray)
+      elseif not store.items then u.put(2, 9, ("Storage does not answer: " .. store.why):sub(1, w - 2), colors.red)
+      else
+        local cols, rows = w >= 70 and 2 or 1, h - 9
+        local cw, fit = math.floor((w - 2) / cols), rows * cols
+        local pages = math.max(1, math.ceil(#store.items / fit))
+        local at = (u.here == "wall" and math.floor(os.clock() / 8) or stockPage) % pages
+        u.put(2, 8, ("%s ITEMS, %s KINDS%s"):format(short(store.total), short(#store.items), store.size > 0 and (", %d%% FULL"):format(100 * store.used / store.size) or ""), colors.orange)
+        for i = 1, math.min(fit, #store.items - at * fit) do
+          local item = store.items[at * fit + i]
+          local x, y = 2 + math.floor((i - 1) / rows) * cw, 9 + (i - 1) % rows
+          u.put(x, y, item.name:sub(1, cw - 9)); u.put(x + cw - 8, y, short(item.count), colors.yellow)
+        end
+        if pages > 1 then u.big(w - 14, h, 14, 0, ("PAGE %d/%d >"):format(at + 1, pages), colors.blue, function() stockPage = at + 1 end) end
+      end
     elseif part == "TURTLES" then
       u.put(2, 8, "TURTLE", colors.orange); u.put(18, 8, "ITEMS", colors.orange); u.put(bx, 8, "SHARE", colors.orange); u.put(w - 8, 8, "WORKING", colors.orange)
       for i, id in ipairs(sorted()) do
@@ -610,6 +648,49 @@ if job == "base" then
     u.show()
   end
 
+  local function drawFarm(name, screen)
+    local u = page(name, screen, "FARM")
+    local w, h, farms = u.w, u.h, {}
+    for _, id in ipairs(sorted()) do if crew[id].crops then farms[#farms + 1] = id end end
+    if not farms[1] then
+      u.put(2, 6, "No farm turtle yet", colors.lightGray)
+      u.put(2, 8, "On a turtle, type: hive farm wheat 2x2", colors.lightGray)
+      return u.show()
+    end
+    local id = farms[farmAt % #farms + 1]
+    local c = crew[id]
+    local now, wanted, grow = words(c.crops), words(ores.farm[id] or c.crops), c.grow or {}
+    if plotAt and plotAt > #now then plotAt = nil end
+    if u.free then u.put(2, 4, (c.name .. ": " .. (c.state:gsub("^! ", ""))):sub(1, w - 15), c.state:sub(1, 1) == "!" and colors.red or colors.lime) end
+    local cols = c.cols and c.cols > 1 and c.cols or math.min(5, #now)
+    local rows = math.ceil(#now / cols)
+    local gap = math.max(1, math.min(3, math.floor((h - 12) / rows)))
+    local bw = math.floor((w - 1) / cols) - 1
+    for p = 1, #now do
+      local x, y = 2 + (p - 1) % cols * (bw + 1), 6 + math.floor((p - 1) / cols) * gap
+      local g, crop = grow[p], (now[p]:gsub("^.*:", ""))
+      local text = now[p] ~= wanted[p] and "> " .. wanted[p] or g and crop:sub(1, bw - 5) .. (" %d%%"):format(g) or crop
+      local shade = now[p] ~= wanted[p] and colors.purple or not g and colors.gray or g >= 75 and colors.green or g >= 35 and colors.orange or colors.brown
+      u.big(x, y, bw, gap - 1, text, plotAt == p and colors.white or shade, function() plotAt = plotAt ~= p and p or nil end, plotAt == p and colors.black or colors.white)
+    end
+    u.put(2, h - 6, plotAt and ("PLOT %d GROWS:"):format(plotAt) or "EVERY PLOT GROWS (tap one to change only that):", colors.orange)
+    local list = {}
+    for i, crop in ipairs({ "wheat", "carrot", "potato", "beetroot", "melon", "pumpkin" }) do
+      local on = true
+      for p = 1, #wanted do if (not plotAt or plotAt == p) and wanted[p] ~= crop then on = false end end
+      list[i] = { crop == "beetroot" and "BEET" or crop:upper(), on and colors.green or colors.gray, function()
+        for p = 1, #wanted do if not plotAt or plotAt == p then wanted[p] = crop end end
+        ores.farm[id] = table.concat(wanted, " "); saveOres()
+        rednet.send(id, { crops = ores.farm[id] }, PROTO)
+      end }
+    end
+    u.row(h - 4, 2, list)
+    list = { { ores.seeds and "EXTRA SEEDS: KEEP" or "EXTRA SEEDS: THROW", ores.seeds and colors.green or colors.brown, function() ores.seeds = not ores.seeds or nil; saveOres() end } }
+    if farms[2] then list[2] = { ("NEXT FARM %d/%d >"):format(farmAt % #farms + 1, #farms), colors.blue, function() farmAt, plotAt = farmAt + 1, nil end } end
+    u.row(h - 1, 2, list)
+    u.show()
+  end
+
   local function drawAlerts(name, screen)
     local u = page(name, screen, "ALERTS")
     local w, h, y = u.w, u.h, 5
@@ -617,6 +698,7 @@ if job == "base" then
     for _, id in ipairs(sorted()) do
       local c = crew[id]
       local text = c.state:sub(1, 1) == "!" and c.state:sub(3) or os.clock() - c.at > 60 and "no signal for " .. span(os.clock() - c.at)
+        or c.box and c.box >= 0.8 and ("storage chest %d%% full"):format(c.box * 100)
       if text and y < h - 6 then y = y + 1; u.put(2, y, (c.name .. ": " .. text):sub(1, w - 2), colors.red) end
     end
     if y == 5 then y = 6; u.put(2, y, "All good, nothing needs you", colors.lime) end
@@ -640,7 +722,7 @@ if job == "base" then
       wood[i] = { (on and "+" or "-") .. k, on and colors.green or colors.gray, function() toggleWood(k) end }
     end
     u.put(2, 5, "LUMBER brings logs, and:", colors.orange); u.row(7, 2, wood)
-    for i = 1, 4 do
+    for i = 1, #TABS - 1 do
       walls[i] = { TABS[i], view.wall == TABS[i] and colors.blue or colors.gray, function() view.wall, ores.wall = TABS[i], TABS[i]; saveOres() end }
     end
     u.put(2, 9, "THE WALL shows:", colors.orange); u.row(11, 2, walls)
@@ -711,7 +793,7 @@ if job == "base" then
     end
   end
 
-  local DRAW = { TURTLES = drawTurtles, ORES = drawOres, STATS = drawStats, ALERTS = drawAlerts, SETUP = drawSetup }
+  local DRAW = { TURTLES = drawTurtles, ORES = drawOres, FARM = drawFarm, STATS = drawStats, ALERTS = drawAlerts, SETUP = drawSetup }
   local function drawAll()
     local show = typing and drawAdd or DRAW[view.term]
     show("term", term.current())
@@ -763,6 +845,17 @@ if job == "base" then
         if want[a] then rednet.send(a, { order = want[a] }, PROTO) end
         if b.ores and b.ores ~= oresOf(a) then rednet.send(a, { ores = oresOf(a) }, PROTO) end
         if b.wood and b.wood ~= ores.wood then rednet.send(a, { wood = ores.wood }, PROTO) end
+        if b.crops then
+          if not b.boss or #words(ores.farm[a] or "") ~= #words(b.crops) then ores.farm[a] = nil end -- the job was typed in again
+          local crops = ores.farm[a] ~= b.crops and ores.farm[a] or nil
+          if crops or (b.seeds or false) ~= (ores.seeds or false) then rednet.send(a, { crops = crops, seeds = ores.seeds or false }, PROTO) end
+        end
+        if b.need and b.home then -- ask the tankers
+          for id, c in pairs(crew) do
+            if c.job == "tank" and id ~= a then rednet.send(id, { call = { id = a, name = b.name, x = b.home.x, y = b.home.y, z = b.home.z } }, PROTO) end
+          end
+        end
+        if b.box and b.box >= 0.8 then alert(a .. "box", ("%s: storage chest %d%% full"):format(b.name, b.box * 100)) elseif b.box and b.box < 0.6 then seen[a .. "box"] = nil end
         if b.boss and b.boss ~= os.getComputerID() then b.state = "! Linked to another PC" end
         if updating and b.version and b.version ~= version then batch[a] = true end
         if updating and b.version ~= version and b.version and os.clock() - (sentAt[a] or -60) > 10 then
@@ -807,8 +900,29 @@ if job == "base" then
     end
   end
   local function clerk() while true do sample(); sleep(60) end end
+  local function stocker() -- Refined Storage or AE2 through a bridge from Advanced Peripherals
+    while true do
+      local bridge = peripheral.find("rs_bridge") or peripheral.find("me_bridge")
+      if bridge then
+        local ok, why = pcall(function()
+          local list, whyNot = bridge.getItems()
+          if not list then error(whyNot or "no answer", 0) end
+          local items, total = {}, 0
+          for _, i in pairs(list) do
+            local text = (i.displayName or i.name):gsub("^%[(.*)%]$", "%1")
+            if text:find("[\128-\255]") then text = i.name:gsub("^.*:", ""):gsub("_", " ") end -- letters a monitor cannot show
+            items[#items + 1] = { name = text, count = i.count or 0 }; total = total + (i.count or 0)
+          end
+          table.sort(items, function(p, q) if p.count ~= q.count then return p.count > q.count end return p.name < q.name end)
+          store = { items = items, total = total, used = bridge.getUsedItemStorage() or 0, size = bridge.getTotalItemStorage() or 0 }
+        end)
+        if not ok then if why == "Terminated" then error(why, 0) end store = { why = tostring(why) } end
+      else store = nil end
+      sleep(20)
+    end
+  end
   chime(12)
-  local ok, err = pcall(parallel.waitForAny, painter, listener, fetcher, clerk)
+  local ok, err = pcall(parallel.waitForAny, painter, listener, fetcher, clerk, stocker)
   if not ok and err ~= "Terminated" then -- keep looking for a repaired version, whatever went wrong
     term.setBackgroundColor(colors.black); term.clear(); term.setCursorPos(1, 1)
     print("The control room stopped: " .. tostring(err))
@@ -820,8 +934,8 @@ if job == "base" then
 end
 
 ---------------------------------------------------------------- TURTLES
-if job ~= "tree" and job ~= "mine" and job ~= "farm" and job ~= "resume" then
-  print("Usage:\n hive base\n hive farm crop [plots]\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all]\n hive gps x y z")
+if job ~= "tree" and job ~= "mine" and job ~= "farm" and job ~= "ranch" and job ~= "tank" and job ~= "resume" then
+  print("Usage:\n hive base\n hive farm crop [plots]\n hive ranch animal [size] [keep]\n hive tank\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all]\n hive gps x y z")
   return
 end
 if not turtle then error("This job needs a turtle", 0) end
@@ -852,11 +966,6 @@ local function save()
   end
   local f = fs.open(STATE, "w"); f.write(textutils.serialize(st)); f.close()
 end
-local CROPS = { -- seed item, age when ripe, and the fruit for crops that grow it next to a stem
-  wheat = { "minecraft:wheat_seeds", 7 }, carrot = { "minecraft:carrot", 7 }, potato = { "minecraft:potato", 7 },
-  beetroot = { "minecraft:beetroot_seeds", 3 },
-  melon = { "minecraft:melon_seeds", 7, "minecraft:melon" }, pumpkin = { "minecraft:pumpkin_seeds", 7, "minecraft:pumpkin" },
-}
 if job == "resume" then
   local f = fs.open(STATE, "r")
   if not f then error("Nothing to resume", 0) end
@@ -864,16 +973,30 @@ if job == "resume" then
   if not st then error("Saved state is damaged: put me on the dock and start the job again", 0) end
 else
   local size = tonumber(args[2]) or (job == "tree" and 8 or 16)
-  local crop, plots
+  local crop, plots, crops, keep
+  if job == "ranch" then
+    crop = (args[2] or ""):lower():gsub("^(%a+)s$", "%1")
+    size, keep = tonumber(args[3] or 5), tonumber(args[4] or 8)
+    if not FOOD[crop] or not size or not keep or size < 2 or size > 16 or keep < 2 then error("Usage: hive ranch cow 5 8  (or sheep, pig, chicken, goat; pen size; adults to keep)", 0) end
+  end
   if job == "farm" then
-    crop = (args[2] or ""):lower():gsub("^(%a+)s$", "%1"):gsub("oe$", "o")
-    if not CROPS[crop] and not crop:find(":") then
+    local list = {}
+    for word in (args[2] or ""):lower():gmatch("[^,]+") do
+      word = word:gsub("^(%a+)s$", "%1"):gsub("oe$", "o")
+      if not CROPS[word] and not word:find("^[%w_%.%-]+:[%w_/%.%-]+$") then list = {}; break end
+      list[#list + 1] = word
+    end
+    if not list[1] then
       error("Usage: hive farm wheat 1  (or carrot, potato, beetroot, melon, pumpkin, or a full seed id)", 0)
     end
+    crop = list[1]
     local rows, cols = (args[3] or "1"):lower():match("^(%d+)x(%d+)$")
     rows, cols = tonumber(rows or args[3] or 1), tonumber(cols or 1)
     if not rows or rows < 1 or cols < 1 or rows * cols > 25 then error("Plots: 4 for a line of four, or 2x2 or 3x3 for a square", 0) end
     size, plots = rows * cols, { rows, cols }
+    crops = {}
+    for p = 1, size do crops[p] = list[(p - 1) % #list + 1] end
+    crops = table.concat(crops, " ")
   end
   local all, shift = false, 0
   for i, word in ipairs(args) do
@@ -881,9 +1004,9 @@ else
     if word == "shift" then shift = tonumber(args[i + 1]) or error("Usage: shift needs a number, like shift 14", 0) end
   end
   local depth = job == "mine" and math.max(0, tonumber(args[3]) or 20) or 0
-  st = { job = job, crop = crop, plots = plots, size = size, level = -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = "home", finds = {} }
+  st = { job = job, crop = crop, crops = crops, keepers = keep, plots = plots, size = size, level = job == "tank" and 3 or -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = "home", finds = {} }
   if not os.getComputerLabel() then
-    os.setComputerLabel((({ tree = "Lumber-", farm = "Farm-" })[job] or "Miner-") .. os.getComputerID())
+    os.setComputerLabel((({ tree = "Lumber-", farm = "Farm-", ranch = "Ranch-", tank = "Tanker-" })[job] or "Miner-") .. os.getComputerID())
   end
 end
 
@@ -894,6 +1017,7 @@ st.ores = st.ores or "iron copper coal diamond"
 st.keep, st.known, st.seen = st.keep or {}, st.known or {}, st.seen or {} -- what ores were seen to drop
 local state, version, pending, refused = "Starting", fingerprint(source()), false, nil
 st.wood = st.wood or "saplings"
+if st.job == "farm" then st.crops = st.crops or (st.crop .. " "):rep(st.size):sub(1, -2) end
 local function say(s) if s ~= state then state = s; print(s) end end
 local function fuel() local f = turtle.getFuelLevel(); return f == "unlimited" and math.huge or f end
 
@@ -980,6 +1104,7 @@ local function move(d, tries) -- digs its way; returns false and a reason when i
       local _, b = turtle["inspect" .. SFX[d]]()
       why = b.name or "?"
       if b.name and isRare(b) then note(b, d); return false, why end
+      if st.job == "tank" or st.job == "ranch" then return false, why end -- these two never dig
       if b.name and protected(b, d) then sleep(1) -- maybe another turtle passing by
       elseif not dig(d, b) then return false, why end
     else
@@ -1022,17 +1147,30 @@ end
 local function goY(y) while st.y < y do climb("up") end while st.y > y do climb("down") end end
 local function goA(a) if st.a ~= a then face(a > st.a and 0 or 2) end while st.a ~= a do travel() end end
 local function goB(b) if st.b ~= b then face(b > st.b and 1 or 3) end while st.b ~= b do travel() end end
+local function fly(a, b, y) -- through open air only: over whatever stands in the way, and down again
+  if st.a ~= a or st.b ~= b then
+    local cruise = math.max(0, y) + 6
+    while st.y < cruise do must("up") end
+    local function go(h) face(h); while not move("forward", 3) do must("up") end end
+    while st.a ~= a do go(a > st.a and 0 or 2) end
+    while st.b ~= b do go(b > st.b and 1 or 3) end
+  end
+  while st.y > y do must("down") end
+  while st.y < y do must("up") end
+end
 local each, toss
 local function goHome() -- sideways travel only happens at st.level, never up near the base
   if st.job == "mine" and st.y < 0 then toss() end
-  if st.job == "farm" and (st.a > 1 or st.b ~= 0) then -- fly over the crops; the way down is the block before the field
-    goY(1); goA(1); goB(0)
-  elseif st.job ~= "farm" and (st.a ~= 0 or st.b ~= 0) then
+  if st.job == "tank" then fly(0, 0, 0); return face(0) end
+  local field = st.job == "farm" or st.job == "ranch"
+  if field and (st.a > 1 or st.b ~= 0) then -- fly over the crops or animals; the way down is the block before the field
+    goY(st.job == "ranch" and 2 or 1); goA(1); goB(0)
+  elseif not field and (st.a ~= 0 or st.b ~= 0) then
     goY(st.level)
     if st.a ~= 0 then goB(st.shift); goA(0) end
     goB(0)
   end
-  if st.job == "farm" then goY(0); goA(0) end
+  if field then goY(0); goA(0) end
   goY(0); face(0)
 end
 
@@ -1105,19 +1243,81 @@ local function check(reserve)
     if fuel() < need then error("FUEL", 0) end
   end
   if not hasRoom() then
-    if st.job == "mine" then toss() else tossWood() end
+    if st.job == "mine" then toss() elseif st.job == "tree" then tossWood() end
     if not hasRoom() then error("FULL", 0) end
   end
 end
 
-local function seedItem() return CROPS[st.crop] and CROPS[st.crop][1] or st.crop end
+local function plotsWith(item) -- how many plots of our field use this seed
+  local n = 0
+  for w in st.crops:gmatch("%S+") do if (CROPS[w] and CROPS[w][1] or w) == item then n = n + 1 end end
+  return n
+end
+local function count(name) local n = 0; for s = 1, 16 do local i = turtle.getItemDetail(s); if i and i.name == name then n = n + i.count end end return n end
+local UNITS = { ["minecraft:lava_bucket"] = 1000, ["minecraft:coal_block"] = 800, ["minecraft:blaze_rod"] = 120, ["minecraft:coal"] = 80, ["minecraft:charcoal"] = 80 }
+local function contents(side) -- how full a chest is (0 to 1), how much fuel is in it, and how many of each item
+  local list, used, units, items = peripheral.call(side, "list"), 0, 0, {}
+  if type(list) ~= "table" then return nil, 0, items end
+  for _, i in pairs(list) do
+    used, units, items[i.name] = used + 1, units + (UNITS[i.name] or 0) * i.count, (items[i.name] or 0) + i.count
+  end
+  return used / math.max(1, peripheral.call(side, "size") or 1), units, items
+end
+local function measure() -- for the wall: only possible while we stand on the dock
+  if st.a ~= 0 or st.b ~= 0 or st.y ~= 0 or st.h ~= 0 or st.op then return end
+  if peripheral.hasType("back", "inventory") then st.box = contents("back") end
+  if st.job ~= "tank" then st.top = peripheral.hasType("top", "inventory") and select(2, contents("top")) or 0 end
+end
+local function reach() -- steps to the far end of the work
+  return st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or st.job == "farm" and 45 * st.size + 60 or st.job == "ranch" and 7 * st.size * st.size + 60 or 0
+end
+local function hungry() -- should a tanker come by?
+  if st.job == "tank" or fuel() == math.huge then return false end
+  return fuel() + (st.top or 0) < (st.job == "tree" and 1000 or 2500 + 2 * reach())
+end
+local function waitForChest() -- facing it
+  while not peripheral.hasType("front", "inventory") do
+    if pending then return false end -- an update never waits for a chest or fuel
+    say("! No storage chest behind the dock"); sleep(5)
+  end
+  return true
+end
+-- The tanker: takes fuel out of the chest behind it, or lava out of a cauldron in front of it
+local function scoop() -- a pipe or a Refined Storage exporter keeps filling the cauldron
+  local ok, b = turtle.inspect()
+  if ok and b.name == "minecraft:lava_cauldron" and hasRoom() then
+    for s = 1, 16 do
+      local i = turtle.getItemDetail(s)
+      if i and i.name == "minecraft:bucket" then turtle.select(s); turtle.place(); break end
+    end
+  end
+  return ok and b.name:find("cauldron") ~= nil
+end
+local function loadTank()
+  face(0)
+  local pot = scoop()
+  burn(4000)
+  face(2)
+  if not waitForChest() then return end
+  local function rest(n) return not isFuel(n) and not (pot and n == "minecraft:bucket") end
+  -- ponytail: sees the first dozen stacks of the chest only, so keep other things out of it
+  for _ = 1, 12 do
+    local free = 0
+    for s = 1, 16 do if turtle.getItemCount(s) == 0 then free = free + 1 end end
+    if free < 4 or not turtle.suck() then break end
+  end
+  burn(4000)
+  each(function(n) if rest(n) then turtle.drop() end end)
+  face(0)
+end
 local function emptyBucket()
   for s = 1, 16 do local i = turtle.getItemDetail(s); if i and i.name == "minecraft:bucket" then return true end end
   return false
 end
 local function canHunt() return st.job == "mine" and st.y0 and not st.all and not st.dry and turtle.getFuelLimit() ~= "unlimited" end
 local function service() -- at the dock: unload and refuel
-  local far = st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or st.job == "farm" and 45 * st.size + 60 or 0
+if st.job == "tank" then loadTank(); return measure() end
+  local far = reach()
   local MIN = 1000 + 2 * far -- enough for a round trip to the far end plus one deep shaft
   if canHunt() then
     if not emptyBucket() and fuel() < turtle.getFuelLimit() - 1000 then -- turn a full bucket into the empty one we need
@@ -1139,41 +1339,60 @@ local function service() -- at the dock: unload and refuel
   if fuel() < MIN then burnAny(GOAL) end -- before it would go into the storage chest
   if hasTop() then each(function(n) if isFuel(n) then turtle.dropUp() end end) end
   face(2)
-  while not peripheral.hasType("front", "inventory") do
-    if pending then return end -- an update never waits for a chest or fuel
-    say("! No storage chest behind the dock"); sleep(5)
-  end
+  if not waitForChest() then return end
   local kept, keptLogs, keptBlocks, keptBuckets
-  local seedStacks = 0
-  local function supply(n) -- what a farm turtle needs to keep on board
-    if n == seedItem() then
-      seedStacks = seedStacks + 1
-      return seedStacks <= (st.full and 1 or math.min(4, st.size + 1))
-    end
-    return n:find("^minecraft:diamond_") or n == "minecraft:torch" or n == "minecraft:water_bucket" or n == "minecraft:dirt"
+  local stacks, extra, stored = {}, {}, select(3, contents("front"))
+  local function supply(n) -- what a farm or ranch turtle needs to keep on board
+    stacks[n] = (stacks[n] or 0) + 1
+    if st.job == "ranch" then return n == "minecraft:shears" or n == "minecraft:" .. FOOD[st.crop] and stacks[n] <= 4 end
+    local plots = plotsWith(n)
+    if plots > 0 then return stacks[n] <= (st.full and 1 or math.min(4, plots + 1)) end
+    return n:find("^minecraft:diamond_") or n == "minecraft:torch" or n == "minecraft:bucket" and stacks[n] == 1 or n == "minecraft:water_bucket" and stacks[n] <= (st.pond and 1 or 9) or n == "minecraft:dirt"
   end
   st.out = false
   each(function(n)
     if not kept and (st.job == "tree" and goodSapling(n) or st.job == "mine" and JUNK[n]) then kept = true; return end
-    if st.job == "farm" and supply(n) then return end
+    if (st.job == "farm" or st.job == "ranch") and supply(n) then return end
+    if st.job == "farm" and not st.seeds and n:find("^minecraft:.*_seeds$") and (stored[n] or 0) >= 128 then
+      extra[#extra + 1] = turtle.getSelectedSlot(); return -- two stacks in the chest are plenty
+    end
     if st.job == "mine" and not keptBuckets and n == "minecraft:bucket" then keptBuckets = true; return end -- to scoop lava with
+    if n == "minecraft:bucket" and st.tanker and hasTop() and turtle.dropUp() then return end -- the tanker takes it from there
     if st.job == "tree" and not keptBlocks and roofBlock(n) then keptBlocks = true; return end
     if st.job == "tree" and not keptLogs and fuel() < 1500 and n:find("_log$") then keptLogs = true; return end -- spare fuel, only when it runs low
     local had = turtle.getItemCount()
     while turtle.getItemCount() > 0 and not pending and not turtle.drop() do say("! Storage chest is full"); sleep(5) end
-    if n:find("_log$") or st.job == "farm" or (st.job == "mine" and not JUNK[n] and not n:find("^computercraft:") and not n:find("^advancedperipherals:")) then
+    if n:find("_log$") or st.job == "farm" or st.job == "ranch" or (st.job == "mine" and not JUNK[n] and not n:find("^computercraft:") and not n:find("^advancedperipherals:")) then
       local short = n:gsub("^.*:", ""):gsub("_", " ")
       st.got[short] = (st.got[short] or 0) + had - turtle.getItemCount(); save()
     end
   end)
   face(0)
+  for _, s in ipairs(extra) do turtle.select(s); turtle.drop() end
+  turtle.select(1)
+  if st.job == "farm" and st.short or st.job == "ranch" and count("minecraft:" .. FOOD[st.crop]) < 64 then -- supplies may wait in either chest
+    local function pull(suck, drop)
+      for _ = 1, 15 do if not hasRoom() or not suck() then break end end
+      stacks = {}
+      each(function(n) if not supply(n) then drop() end end)
+    end
+    if hasTop() then pull(turtle.suckUp, turtle.dropUp) end
+    face(2); pull(turtle.suck, turtle.drop); face(0)
+  end
   while fuel() < MIN and not pending do
     if hasTop() then turtle.suckUp() end
     burn(GOAL, st.job == "tree")
     if fuel() < MIN then burnAny(GOAL) end
     if fuel() < MIN then say("! Needs fuel (coal, lava, anything that burns)"); sleep(5) end
   end
-  if hasTop() then each(function(n) if isFuel(n) then turtle.dropUp() end end) end
+  if hasTop() then
+    local first = st.job == "mine" or st.job == "farm" -- it keeps one stack of buckets
+    each(function(n)
+      if n == "minecraft:bucket" and first then first = false; return end
+      if isFuel(n) or n == "minecraft:bucket" and st.tanker then turtle.dropUp() end
+    end)
+  end
+  measure()
 end
 
 -- Follow connected blocks. rule(block, a, b, y) returns "enter", "dig" or nil
@@ -1508,10 +1727,11 @@ function JOBS.tree() -- lane straight ahead, one tree every 5 blocks on the righ
   for _ = 1, 180 do if st.order == "home" or pending then break end sleep(1) end
 end
 
+local farmGrowth = {} -- per plot: ages added up, and plants seen this round
 local farmRows, farmNext = {}, 1 -- result per row of the field, and the row to go on with after a trip home
 function JOBS.farm() -- 9x9 plots in a line or a square; every round checks every block, so it builds, repairs and harvests alike
-  local info = CROPS[st.crop] or { st.crop, 7 }
-  local seed, ripe, fruit = info[1], info[2], info[3]
+  local crops = words(st.crops)
+  local seed, ripe, fruit -- of the plot we are over
   local missing, planted, total = {}, 0, 0
   local function find(name) for s = 1, 16 do local i = turtle.getItemDetail(s); if i and i.name == name then turtle.select(s); return true end end end
   local function use(name, label) -- put an item down below us
@@ -1530,7 +1750,7 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
   end
   local function plant()
     total = total + 1
-    if not find(seed) then missing["seeds"] = true; return end
+    if not find(seed) then missing[(seed:gsub("^.*:", ""):gsub("_", " "))] = true; return end
     if turtle.placeDown() then planted = planted + 1; return end
     for try = 1, 2 do
       if tool("hoe") then turtle.digDown() else missing["diamond hoe"] = true; return end -- tills the earth two below
@@ -1539,30 +1759,48 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     end
   end
   local rows, cols = (st.plots or { st.size, 1 })[1], (st.plots or { st.size, 1 })[2]
-  local function well(p) -- standing over the middle of plot p: one source there keeps the whole plot wet
+  -- Plot 1 has a pond of three blocks in a row: with a source at both ends, the middle one fills itself again and again.
+  local function source(ok, b) return ok and b.name == "minecraft:water" and not (b.state and (b.state.level or 0) > 0) end
+  local function draw() -- have a full bucket, from the pond if need be; ends where it began, one block above the plants
+    if find("minecraft:water_bucket") then return true end
+    if not find("minecraft:bucket") then return false end
+    local a, b = st.a, st.b
+    goA(6); goB(4); must("down")
+    if source(turtle.inspectDown()) and find("minecraft:bucket") then turtle.placeDown() end
+    must("up"); goA(a); goB(b)
+    return find("minecraft:water_bucket")
+  end
+  local function well(p, x) -- standing over the middle of plot p (x = 4), or over an end of the pond (x = 3 or 5)
     clear(); must("down")
     local ok, b = turtle.inspectDown()
-    if not (ok and b.name == "minecraft:water") then
-      if not find("minecraft:water_bucket") then missing["water bucket"] = true
+    local good = source(ok, b) or x == 4 and ok and b.name == "minecraft:water"
+    if not good then
+      clear(); must("down") -- the hole needs a floor
+      if not turtle.detectDown() then use("minecraft:dirt", "dirt") end
+      must("up")
+      if p == 0 and x == 4 and st.pond then sleep(1) -- flows in from both sides
       else
-        clear(); must("down") -- the hole needs a floor
-        if not turtle.detectDown() then use("minecraft:dirt", "dirt") end
         must("up")
-        use("minecraft:water_bucket", "water bucket")
-        ok, b = turtle.inspectDown()
+        local full = draw()
+        must("down")
+        if full then use("minecraft:water_bucket", "water bucket") else missing["water bucket"] = true end
       end
+      ok, b = turtle.inspectDown()
+      good = source(ok, b) or x == 4 and ok and b.name == "minecraft:water"
     end
-    local wet = ok and b.name == "minecraft:water"
-    if not wet and not missing["water bucket"] then missing["help: water will not stay in plot " .. p + 1] = true end
-    st.wet[p] = wet or nil
+    if not good and not missing["water bucket"] then missing["help: water will not stay in plot " .. p + 1] = true end
+    if x == 4 then st.wet[p] = good or nil
+    else st.ends = st.ends or {}; st.ends[x] = good or nil; st.pond = st.ends[3] and st.ends[5] or nil end
     must("up"); save()
   end
-  local function water(p)
-    goY(1); goA(9 * math.floor(p / cols) + 6); goB(9 * (p % cols) + 4) -- the field starts at a = 2
-    well(p)
+  local function water(p, x)
+    goY(1); goA(9 * math.floor(p / cols) + 2 + x); goB(9 * (p % cols) + 4) -- the field starts at a = 2
+    well(p, x)
   end
   local function tend(x, y, p) -- x, y from 0 to 8 inside plot p
-    if x == 4 and y == 4 then return well(p) end -- looked at every round, in case somebody took the water
+    local info = CROPS[crops[p + 1]] or { crops[p + 1], 7 }
+    seed, ripe, fruit = info[1], info[2], info[3]
+    if y == 4 and (x == 4 or p == 0 and (x == 3 or x == 5)) then return well(p, x) end -- looked at every round, in case somebody took the water
     local ok, b = turtle.inspectDown()
     if (x == 2 or x == 6) and (y == 2 or y == 6) then -- four torches light every block enough to grow at night
       if ok and b.name:find("torch") then return end
@@ -1575,19 +1813,30 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
       if ok then clear() end
       return
     end
-    if ok then
+    local g = farmGrowth[p + 1] or { 0, 0 }
+    farmGrowth[p + 1] = g
+    g[2] = g[2] + 1
+    local foreign = false -- another crop, from before this plot was changed
+    for k, v in pairs(CROPS) do if ok and k ~= crops[p + 1] and b.name:find(v[4] .. "$") then foreign = true end end
+    if foreign and not find(seed) then -- let it stand until there are seeds for the new one
+      missing[(seed:gsub("^.*:", ""):gsub("_", " "))] = true; total, planted = total + 1, planted + 1
+      return
+    end
+    if ok and not foreign then
+      if b.state and b.state.age then g[1] = g[1] + math.min(1, b.state.age / ripe) elseif b.name:find("stem") then g[1] = g[1] + 1 end
       if b.name:find("stem") or (b.state and b.state.age and (fruit or b.state.age < ripe)) then
         total, planted = total + 1, planted + 1
         return
       end
-      clear()
     end
+    if ok then clear() end
     plant()
   end
 
   st.wet = st.wet or {}
   goA(1); goY(1) -- the coal chest is above the dock, so step out first
-  for p = 0, st.size - 1 do if not st.wet[p] then check(200); water(p) end end
+  if not st.pond then check(200); water(0, 3); water(0, 5) end
+  for p = 0, st.size - 1 do if not st.wet[p] then check(200); water(p, 4) end end
   local deep, wide = 9 * rows, 9 * cols
   for a = farmNext, deep do
     say(("%s %d%%"):format("Farming", math.floor(100 * a / deep)))
@@ -1602,6 +1851,9 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     farmRows[a] = { planted, total }
   end
   farmNext = 1
+  st.grow = st.grow or {}
+  for p, g in pairs(farmGrowth) do if g[2] > 0 then st.grow[p] = math.floor(100 * g[1] / g[2] + 0.5) end end
+  farmGrowth = {}
   tool("pickaxe")
   planted, total = 0, 0
   for a = 1, deep do
@@ -1609,13 +1861,97 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     planted, total = planted + row[1], total + row[2]
   end
   st.full = planted == total
+  st.short = next(missing) ~= nil
   goHome(); service()
   local need = {}
   for n in pairs(missing) do need[#need + 1] = n end
   table.sort(need)
   if need[1] then say("! Farm needs " .. table.concat(need, ", ")); sleep(4) end
-  say(("%s %d/%d"):format(label(st.crop):gsub("^.*:", ""):gsub("_seeds$", ""), planted, total))
-  for _ = 1, need[1] and 120 or st.full and 900 or 300 do if st.order == "home" or pending then break end sleep(1) end
+  local mixed = false
+  for _, c in ipairs(crops) do if c ~= crops[1] then mixed = true end end
+  local title = mixed and "Crops" or crops[1]:gsub("^.*:", ""):gsub("_seeds$", "")
+  say(("%s %d/%d"):format(title, planted, total))
+  st.fresh = nil
+  for _ = 1, need[1] and 120 or st.full and 900 or 300 do if st.order == "home" or pending or st.fresh then break end sleep(1) end
+end
+
+-- Animals in a pen of size x size, the fence around it starting two blocks ahead of the dock. We fly two blocks above
+-- the ground: from there a turtle reaches adults, and no piglets or chicks (calves and lambs need a floor half a block lower).
+function JOBS.ranch()
+  local food, n, fed, empty = "minecraft:" .. FOOD[st.crop], st.size, 0, false
+  local function pick(name) for s = 1, 16 do local i = turtle.getItemDetail(s); if i and i.name == name then turtle.select(s); return true end end end
+  local function meat() return count("minecraft:beef") + count("minecraft:mutton") + count("minecraft:porkchop") + count("minecraft:chicken") end
+  local function sweep(fn) -- over every block of the pen, until fn returns true
+    for a = 3, n + 2 do
+      goA(a)
+      local up = st.b < n / 2
+      for i = 0, n - 1 do goB(up and i or n - 1 - i); check(80); if fn() then return true end end
+    end
+  end
+  if st.crop == "goat" then meat = function() return 0 end end -- goats drop nothing to count, so they are only bred
+  goA(1); goY(2)
+  say("Feeding")
+  for _ = 1, 2 do sweep(function() -- twice, because they walk around
+    if st.crop == "sheep" and pick("minecraft:shears") then turtle.placeDown() end
+    if not pick(food) then empty = true; return end
+    local had = count(food)
+    turtle.placeDown()
+    if count(food) < had then fed = fed + 1 end -- only an adult that is ready to breed eats
+  end) end
+  local extra, killed = st.crop ~= "goat" and fed - st.keepers - 1 or 0, 0
+  if extra > 0 then
+    say(("Harvesting %d"):format(extra))
+    for _ = 1, 20 do check(80); sleep(1) end -- let them find each other first
+    for _ = 1, 4 do
+      if sweep(function()
+        for _ = 1, 6 do
+          local had = meat()
+          if not turtle.attackDown() then break end
+          if meat() > had then killed = killed + 1; break end
+          sleep(0.5)
+        end
+        return killed >= extra
+      end) then break end
+    end
+  end
+  goHome(); service()
+  if empty then say("! Ranch needs " .. FOOD[st.crop]:gsub("_", " ")); sleep(4) end
+  say(("Herd %d/%d"):format(fed, st.keepers))
+  for _ = 1, 330 do if st.order == "home" or pending then break end sleep(1) end -- they can breed again after five minutes
+end
+
+local calls, served = {}, {} -- who asked for fuel and when; when we last went there
+function JOBS.tank()
+  if not st.home then say("! Tanker needs the GPS"); sleep(10); return end
+  for _ = 1, 60 do
+    if st.order == "home" or pending then return end
+    local pot, units, full = scoop(), 0, count("minecraft:lava_bucket")
+    for n, k in pairs(UNITS) do units = units + k * count(n) end
+    local pick
+    for id, c in pairs(calls) do
+      if os.clock() - c.at < 20 and os.clock() - (served[id] or -1000) > 600 and (not pick or c.at < pick.at) then pick = c end
+    end
+    if units == 0 then say(pick and "! Tanker needs lava or coal in its chest" or pot and "Docked, waiting for lava" or "Docked, nothing to bring")
+    else say(full > 0 and ("Docked with %d lava"):format(full) or "Docked with coal") end
+    if pick and units > 0 and (units >= 4000 or not pot) then
+      local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
+      local dx, dz = pick.x - st.home.x, pick.z - st.home.z
+      local a, b, y = dx * f[1] + dz * f[2], dx * s[1] + dz * s[2], pick.y - st.home.y + 2
+      local trip = 2 * (math.abs(a) + math.abs(b) + math.abs(y) + 60)
+      burn(trip)
+      if fuel() < trip then say("! Tanker needs more lava or coal"); sleep(5); return end
+      served[pick.id] = os.clock()
+      say("Flying to " .. pick.name)
+      fly(a, b, y)
+      if peripheral.hasType("bottom", "inventory") then
+        local _, there, items = contents("bottom")
+        if items["minecraft:bucket"] then for _ = 1, 15 do if not hasRoom() or not turtle.suckDown() then break end end end
+        if there < 6000 or items["minecraft:bucket"] then each(function(n) if n ~= "minecraft:bucket" then turtle.dropDown() end end) end
+      else say("! No fuel chest on top of " .. pick.name); sleep(6) end
+      return
+    end
+    sleep(1)
+  end
 end
 
 ---- finding our place again
@@ -1711,6 +2047,7 @@ local function findPlace()
     st.level = math.min(ceil, math.max(st.y, st.level))
     if st.a == 0 and st.b == 0 and st.y > ceil then goY(ceil) end -- in the dock column: no digging sideways here
   end
+  if st.job == "tank" then for _ = 1, 6 do if not move("up", 1) then break end end end -- clear of walls
   local p = locate()
   local top = st.job == "mine" and -(st.depth or -st.level) or st.level
   while not p and st.y < top do -- too deep for the GPS signal: climb, but stay under the base
@@ -1730,13 +2067,22 @@ end
 -- We obey the first control room that talks to us, until a job is typed in by hand again.
 -- ponytail: rednet ids can be faked by a determined player; sign the messages if that ever matters.
 local function handle(from, m)
+  if type(m) == "table" and m.state and m.job == "tank" then st.tanker = true end
   if type(m) ~= "table" or m.state then return end -- m.state: another turtle reporting, not an order
   local isOrder = m.order == "go" or m.order == "home"
-  if not (isOrder or type(m.ores) == "string" or type(m.wood) == "string" or type(m.code) == "string") then return end
+  local crops = st.job == "farm" and type(m.crops) == "string" and #words(m.crops) == st.size and m.crops
+  local call = type(m.call) == "table" and m.call
+  if not (isOrder or crops or call or type(m.seeds) == "boolean" or type(m.ores) == "string" or type(m.wood) == "string" or type(m.code) == "string") then return end
   if not st.base then st.base = from end
   if st.base ~= from then return end
   if type(m.ores) == "string" then st.ores = m.ores end
   if type(m.wood) == "string" then st.wood = m.wood end
+  if crops and crops ~= st.crops then st.crops, st.full, st.grow, st.fresh = crops, false, nil, true end -- fresh: start the next round now
+  if type(m.seeds) == "boolean" then st.seeds = m.seeds end
+  if call and st.job == "tank" and type(call.x) == "number" and type(call.y) == "number" and type(call.z) == "number" and call.id then
+    calls[call.id] = { id = call.id, name = tostring(call.name), x = call.x, y = call.y, z = call.z, at = os.clock() }
+    return
+  end
   if isOrder then st.order = m.order end
   save()
   if type(m.code) == "string" and not pending and fingerprint(m.code) ~= version then
@@ -1758,10 +2104,13 @@ local function radio()
   while true do
     if rednet.isOpen() then
       local f = fuel()
+      if state:find("^Docked") or state:find("%d/%d+$") then measure() end
       local where = st.y0 and (state:find("^Tunnel") or state:find("^Lava")) and (" Y" .. st.y0 + st.y) or ""
       rednet.broadcast({ name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
+        job = st.job, box = st.box, need = hungry() or nil, home = st.home,
+        crops = st.crops, grow = st.grow, cols = st.plots and st.plots[2], seeds = st.job == "farm" and (st.seeds or false) or nil,
         wood = st.job == "tree" and st.wood or nil, boss = st.base, refused = refused }, PROTO)
       local stop = os.clock() + 2
       while os.clock() < stop do
