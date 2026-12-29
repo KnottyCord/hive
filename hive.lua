@@ -11,7 +11,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 22 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 23 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -293,38 +293,63 @@ if job == "base" then
     for _, id in ipairs(sorted()) do if crew[id].ores then ids[#ids + 1] = id end end
     return ids
   end
+  -- Text can only sit in whole rows, so a two-row button cannot have its text in the middle. Colors are kept in
+  -- thirds of a row instead (the block characters allow that): one row of text, and equal padding on both sides.
   local function page(name, screen, active)
     local w, h = screen.getSize()
     local t, mine = window.create(screen, 1, 1, w, h, false), {}
     local u = { w = w, h = h, here = name == "term" and "term" or "wall" }
+    local ground, letters, ink = {}, {}, {} -- color per third, then text and its color per cell
+    for i = 1, 3 * h do ground[i] = {} end
+    for y = 1, h do letters[y], ink[y] = {}, {} end
+    local function fill(x, bw, from, to, color)
+      for i = math.max(1, from), math.min(3 * h, to) do
+        for c = math.max(1, x), math.min(w, x + bw - 1) do ground[i][c] = color end
+      end
+    end
     function u.put(x, y, text, fg, bg)
       if y > h or y < 1 then return end
-      t.setCursorPos(x, y); t.setTextColor(fg or colors.white); t.setBackgroundColor(bg or colors.black)
-      t.write(tostring(text))
+      text = tostring(text)
+      fill(x, #text, 3 * y - 2, 3 * y, bg or colors.black)
+      for i = 1, #text do letters[y][x + i - 1], ink[y][x + i - 1] = text:sub(i, i), fg or colors.white end
     end
-    function u.big(x, y, bw, bh, text, bg, fn, fg) -- a button of any size; the whole block can be clicked
+    function u.big(x, y, bw, pad, text, bg, fn, fg) -- y is the row of the text, pad the thirds above and below it
       text = text:sub(1, bw)
-      for row = 0, bh - 1 do u.put(x, y + row, (" "):rep(bw), nil, bg) end
-      u.put(x + math.floor((bw - #text) / 2), y + math.floor((bh - 1) / 2), text, fg, bg)
-      mine[#mine + 1] = { x, x + bw - 1, y, y + bh - 1, fn }
+      local from, to = 3 * y - 2 - pad, 3 * y + pad
+      fill(x, bw, from, to, bg)
+      u.put(x + math.floor((bw - #text) / 2), y, text, fg, bg)
+      if fn then mine[#mine + 1] = { x, x + bw - 1, math.floor((from - 1) / 3) + 1, math.floor((to - 1) / 3) + 1, fn } end
     end
-    function u.row(y, bh, list) -- buttons sharing the full width: { text, color, action, text color }
+    function u.row(y, pad, list) -- buttons sharing the full width: { text, color, action, text color }
       local bw = math.floor((w - 1) / #list) - 1
-      for i, b in ipairs(list) do u.big(2 + (i - 1) * (bw + 1), y, bw, bh, b[1], b[2], b[3], b[4]) end
+      for i, b in ipairs(list) do u.big(2 + (i - 1) * (bw + 1), y, bw, pad, b[1], b[2], b[3], b[4]) end
     end
-    function u.bar(x, y, bw, frac, color, text) -- the text sits on the bar
+    function u.bar(x, y, bw, frac, color, text, pad) -- the text sits on the bar
+      pad = pad or 0
       frac = math.max(0, math.min(1, frac))
       text = (" " .. (text or "") .. (" "):rep(bw)):sub(1, bw)
       local full = math.floor(frac * bw + 0.5)
+      fill(x, full, 3 * y - 2 - pad, 3 * y + pad, color)
+      fill(x + full, bw - full, 3 * y - 2 - pad, 3 * y + pad, colors.gray)
       u.put(x, y, text:sub(1, full), colors.white, color)
       u.put(x + full, y, text:sub(full + 1), colors.white, colors.gray)
     end
-    function u.show() t.setVisible(true); buttons[name] = mine end
-    t.setBackgroundColor(colors.black); t.clear()
-    u.put(1, 1, (" "):rep(w), nil, colors.blue)
-    u.put(2, 1, "HIVE CONTROL v" .. BUILD, colors.yellow, colors.blue)
-    local clock = os.date("%H:%M:%S") -- real time with seconds: shows that the screen is alive
-    u.put(w - #clock, 1, clock, nil, colors.blue)
+    function u.show()
+      for y = 1, h do
+        local text, fg, bg = {}, {}, {}
+        for x = 1, w do
+          local top, mid, low = ground[3 * y - 2][x] or colors.black, ground[3 * y - 1][x] or colors.black, ground[3 * y][x] or colors.black
+          local char, front, back = letters[y][x] or " ", ink[y][x] or colors.white, low
+          if top == mid and mid == low then -- one color: room for text
+          elseif top == mid then char, front = "\143", top
+          elseif top == low then char, front = "\140", mid
+          else char, front = "\131", top end -- with three colors the middle one gives way
+          text[x], fg[x], bg[x] = char, colors.toBlit(front), colors.toBlit(back)
+        end
+        t.setCursorPos(1, y); t.blit(table.concat(text), table.concat(fg), table.concat(bg))
+      end
+      t.setVisible(true); buttons[name] = mine
+    end
     local trouble, tabs = 0, {}
     for _, c in pairs(crew) do if c.state:sub(1, 1) == "!" then trouble = trouble + 1 end end
     for i, tab in ipairs(TABS) do
@@ -337,33 +362,36 @@ if job == "base" then
       end, on and colors.black or colors.white }
     end
     u.row(2, 3, tabs)
+    local clock = "v" .. BUILD .. " " .. os.date("%H:%M:%S") -- real time with seconds: shows that the screen is alive
+    if active == "TURTLES" then u.clock = clock else u.put(w - #clock, 4, clock, colors.lightBlue) end
+    local line = active == "TURTLES" and w - 2 or w - #clock - 4 -- room left on line 4
     if updating then -- progress of an update replaces the line under the tabs on every page
       local n, done, all = 0, 0, 0
       for id in pairs(batch) do local k = step(id); n, all, done = n + 1, all + k, done + (k == 4 and 1 or 0) end
       local frac = n > 0 and all / (4 * n) or 1
-      u.bar(2, 5, w - 2, frac, colors.green, ("%s %d/%d turtles  %d%%"):format(done == n and "UPDATE DONE" or "UPDATING", done, n, frac * 100))
-    elseif hint then u.put(2, 5, hint:sub(1, w - 2), colors.lime) end
-    u.free = not updating and not hint -- may the page use line 5?
+      u.bar(2, 4, line, frac, colors.green, ("%s %d/%d  %d%%"):format(done == n and "UPDATE DONE" or "UPDATING", done, n, frac * 100))
+    elseif hint then u.put(2, 4, hint:sub(1, line), colors.lime) end
+    u.free = not updating and not hint -- may the page use line 4?
     return u
   end
 
   local function drawTurtles(name, screen)
     local u = page(name, screen, "TURTLES")
     local w, h, ids = u.w, u.h, sorted()
-    local foot = h >= 24 and 3 or 2
-    local room = h - 5 - foot - (h >= 24 and 1 or 0)
-    local fit = math.max(1, math.floor(room / 2))
+    local room = h - 9 -- rows between the first and the last line of text
+    local fit = math.floor(room / 2) + 1
     local pages = math.max(1, math.ceil(#ids / fit))
     local at = (u.here == "wall" and math.floor(os.clock() / 8) or turnPage) % pages -- the wall turns pages by itself
-    local tall = pages == 1 and #ids > 0 and math.floor(room / #ids) >= 3 and 3 or 2
+    local gap = pages == 1 and #ids > 1 and math.max(2, math.min(4, math.floor(room / (#ids - 1)))) or 2
+    local pad = gap - 1
     local sx, fx, bx = 14, w - 17, w - 9
     if u.free then
-      u.put(2, 5, "TURTLE", colors.orange); u.put(sx, 5, "STATUS", colors.orange)
-      u.put(fx, 5, "FUEL", colors.orange); u.put(bx + 1, 5, "SEND", colors.orange)
+      u.put(2, 4, "TURTLE", colors.orange); u.put(sx, 4, "STATUS", colors.orange)
+      u.put(fx, 4, "FUEL", colors.orange); u.put(bx + 1, 4, "SEND", colors.orange)
     end
     if not ids[1] then u.put(2, 7, "Waiting for turtles...", colors.lightGray) end
     for i = at * fit + 1, math.min(#ids, (at + 1) * fit) do
-      local id, y = ids[i], 6 + (i - at * fit - 1) * tall
+      local id, y = ids[i], 6 + (i - at * fit - 1) * gap
       local c, t, odd = crew[id], track[id] or {}, i % 2 == 1
       local lost, bad = os.clock() - c.at > 15, c.state:sub(1, 1) == "!"
       local status = bad and c.state:sub(3) or c.state
@@ -375,8 +403,8 @@ if job == "base" then
       end
       if lost then status = ("No signal %s"):format(span(os.clock() - c.at)) end
       if c.ores then
-        u.big(2, y, 11, 2, c.name, odd and colors.blue or colors.cyan, function() picked = id; view[u.here] = "ORES" end)
-      else u.big(2, y, 11, 2, c.name, odd and colors.gray or colors.brown, function() part = "TURTLES"; view[u.here] = "STATS" end) end
+        u.big(2, y, 11, pad, c.name, odd and colors.blue or colors.cyan, function() picked = id; view[u.here] = "ORES" end)
+      else u.big(2, y, 11, pad, c.name, odd and colors.gray or colors.brown, function() part = "TURTLES"; view[u.here] = "STATS" end) end
       local sw = fx - sx - 1
       local rest = ""
       if #status > sw then
@@ -392,20 +420,22 @@ if job == "base" then
       else u.put(sx, y + 1, (c.ores and oresOf(id):gsub("@%S+", ""):gsub(" ", ", ") or ""):sub(1, sw), colors.lightGray) end
       local fuel = math.min(1, c.fuel / 2000)
       local shade = fuel > 0.5 and colors.green or fuel > 0.2 and colors.orange or colors.red
-      u.bar(fx, y, 7, fuel, shade, ("%d%%"):format(fuel * 100)); u.bar(fx, y + 1, 7, fuel, shade)
+      u.bar(fx, y, 7, fuel, shade, ("%d%%"):format(fuel * 100), pad)
       local go = (want[id] or c.order) == "go"
-      u.big(bx, y, 9, 2, go and "HOME" or "GO", go and (odd and colors.red or colors.brown) or (odd and colors.green or colors.lime),
+      u.big(bx, y, 9, pad, go and "HOME" or "GO", go and (odd and colors.red or colors.brown) or (odd and colors.green or colors.lime),
         function() order(id, go and "home" or "go") end, not go and not odd and colors.black or colors.white)
     end
-    local foots = { { "ALL GO", colors.green, function() for id in pairs(crew) do order(id, "go") end end },
-      { "ALL HOME", colors.red, function() for id in pairs(crew) do order(id, "home") end end } }
-    if pages > 1 then foots[3] = { ("PAGE %d/%d >"):format(at + 1, pages), colors.blue, function() turnPage = at + 1 end } end
-    u.row(h - foot + 1, foot, foots)
+    -- under the outer columns, so that they never touch the last progress bar
+    local fpad = gap == 2 and 1 or 2
+    u.big(2, h - 1, 11, fpad, "ALL GO", colors.green, function() for id in pairs(crew) do order(id, "go") end end)
+    u.big(fx, h - 1, w - fx, fpad, "ALL HOME", colors.red, function() for id in pairs(crew) do order(id, "home") end end)
+    if pages > 1 then u.big(sx, h - 1, fx - sx - 1, 0, ("PAGE %d/%d  >"):format(at + 1, pages), colors.blue, function() turnPage = at + 1 end)
+    else u.put(sx, h - 1, u.clock, colors.lightBlue) end
     u.show()
   end
 
   -- ORES page: every ore sits at the height where a miner would really look for it
-  local ZONES = { { 30, "TOP" }, { 8, "UPPER" }, { -10, "MIDDLE" }, { -40, "LOWER" }, { -999, "BOTTOM" } }
+  local ZONES = { { 30, "TOP" }, { 8, "HIGH" }, { -10, "MID" }, { -40, "LOW" }, { -999, "DEEP" } }
   local function ceiling() -- highest Y the chosen miner may dig at (the highest of all for ALL)
     local top
     for _, id in ipairs(picked and { picked } or miners()) do
@@ -446,7 +476,7 @@ if job == "base" then
     for _, id in ipairs(miners()) do
       tabs[#tabs + 1] = { (crew[id].name:gsub("^Miner%-", "#")), picked == id and colors.blue or colors.gray, function() picked = id end }
     end
-    if u.free then u.put(2, 5, ("Choosing for: " .. (picked and crew[picked].name or "ALL MINERS")):sub(1, w - 2), colors.orange) end
+    if u.free then u.put(2, 4, ("Choosing for: " .. (picked and crew[picked].name or "ALL MINERS")):sub(1, w - 16), colors.orange) end
     u.row(6, 2, tabs)
     local columns, used, high, most = {}, {}, {}, 1
     for i in ipairs(ZONES) do columns[i] = {} end
@@ -460,18 +490,17 @@ if job == "base" then
         if has(now, o) then used[zone(at)] = true end
       elseif o ~= "other" then high[#high + 1] = label(o) end
     end
-    local top, foot = 10, 2
-    local room = h - foot - 1 - top -- the line above the footer is for advice
-    local bh = math.max(1, math.min(3, math.floor(room / most)))
+    local top, bottom = 9, h - 4 -- rows for the ore buttons
+    local gap = 1
+    for g = 4, 2, -1 do if math.floor((bottom - top - 2) / g) + 1 >= most then gap = g; break end end
     local cw = math.floor((w - 1) / #ZONES) - 1
     for i, z in ipairs(ZONES) do -- one column per height, highest on the left
       local x, col = 2 + (i - 1) * (cw + 1), columns[i]
-      u.put(x, 8, z[2]:sub(1, cw), colors.orange)
-      if col.low then u.put(x, 9, (col.low == col.high and "Y " .. col.low or "Y " .. col.high .. "/" .. col.low):sub(1, cw), colors.lightGray) end
+      u.put(x, 8, (z[2] .. (col.low and " Y" .. (col.low == col.high and col.low or col.high .. "/" .. col.low) or "")):sub(1, cw), colors.orange)
       for k, o in ipairs(col) do -- + or - so it also reads on a gray monitor
-        local y, on = top + (k - 1) * bh, has(now, o)
-        if y + bh - 1 <= h - foot - 1 then
-          u.big(x, y, cw, bh, (on and "+" or "-") .. label(o), on and (k % 2 == 1 and colors.green or colors.lime) or (k % 2 == 1 and colors.gray or colors.lightGray),
+        local y, on = (gap > 1 and top + 1 or top) + (k - 1) * gap, has(now, o)
+        if y <= bottom then
+          u.big(x, y, cw, gap - 1, (on and "+" or "-") .. label(o), on and (k % 2 == 1 and colors.green or colors.lime) or (k % 2 == 1 and colors.gray or colors.lightGray),
             function() toggle(o) end, k % 2 == 0 and colors.black or colors.white)
         end
       end
@@ -483,13 +512,13 @@ if job == "base" then
     elseif has(now, "other") then text, color = "Every height: slow for each single ore", colors.orange
     elseif zones == 0 then text, color = "Nothing chosen", colors.red
     elseif zones > 1 then text, color = zones .. " heights: takes turns, so each ore is slower", colors.orange end
-    if high[1] and w >= #text + 20 then u.put(w - math.min(#text, 0) - #("Too high: " .. table.concat(high, ", ")), h - foot, "Too high: " .. table.concat(high, ", "), colors.lightGray) end
-    u.put(2, h - foot, text:sub(1, w - 2), color)
+    if high[1] and w >= #text + 20 then u.put(w - #("Too high: " .. table.concat(high, ", ")), h - 3, "Too high: " .. table.concat(high, ", "), colors.lightGray) end
+    u.put(2, h - 3, text:sub(1, w - 2), color)
     local all = has(now, "other")
     local foots = { { "ADD ORE", colors.blue, function() typing, hint, sure = "", nil, nil end },
       { (all and "+" or "-") .. "EVERYTHING", all and colors.green or colors.gray, function() toggle("other") end } }
     if not picked then foots[3] = { "SPLIT WORK", colors.purple, split } end
-    u.row(h - foot + 1, foot, foots)
+    u.row(h - 1, 2, foots)
     u.show()
   end
 
@@ -502,18 +531,18 @@ if job == "base" then
     end
     u.row(6, 2, sections)
     local speed = perHour()
-    if u.free then u.put(2, 5, ("TOTAL %s items   %s"):format(short(total), speed and "+" .. short(speed) .. " per hour" or "measuring speed..."), colors.lime) end
+    if u.free then u.put(2, 4, ("TOTAL %s   %s"):format(short(total), speed and "+" .. short(speed) .. " per hour" or "measuring speed"), colors.lime) end
     local bx = 26
     local bw = w - bx - 10
     if part == "ITEMS" then
       local names = {}
       for n in pairs(book.life) do names[#names + 1] = n end
       table.sort(names, function(p, q) if book.life[p] ~= book.life[q] then return book.life[p] > book.life[q] end return p < q end)
-      u.put(2, 9, "ITEM", colors.orange); u.put(18, 9, "COUNT", colors.orange); u.put(bx, 9, "SHARE", colors.orange); u.put(w - 8, 9, "PER HOUR", colors.orange)
+      u.put(2, 8, "ITEM", colors.orange); u.put(18, 8, "COUNT", colors.orange); u.put(bx, 8, "SHARE", colors.orange); u.put(w - 8, 8, "PER HOUR", colors.orange)
       if not names[1] then u.put(2, 11, "Nothing collected yet", colors.lightGray) end
-      local rows = h - 9
+      local rows = h - 8
       for i = 1, math.min(#names, rows) do
-        local n, y = names[i], 9 + i
+        local n, y = names[i], 8 + i
         if i == rows and #names > rows then u.put(2, y, ("...and %d more"):format(#names - rows + 1), colors.lightGray); break end
         local k = book.life[n]
         u.put(2, y, n:sub(1, 15)); u.put(18, y, short(k), colors.yellow)
@@ -522,9 +551,9 @@ if job == "base" then
         u.put(w - 8, y, r and "+" .. short(r) or "...", r and r > 0 and colors.lime or colors.lightGray)
       end
     elseif part == "TURTLES" then
-      u.put(2, 9, "TURTLE", colors.orange); u.put(18, 9, "ITEMS", colors.orange); u.put(bx, 9, "SHARE", colors.orange); u.put(w - 8, 9, "WORKING", colors.orange)
+      u.put(2, 8, "TURTLE", colors.orange); u.put(18, 8, "ITEMS", colors.orange); u.put(bx, 8, "SHARE", colors.orange); u.put(w - 8, 8, "WORKING", colors.orange)
       for i, id in ipairs(sorted()) do
-        local y, k, t = 9 + i, book.by[id] or 0, track[id]
+        local y, k, t = 8 + i, book.by[id] or 0, track[id]
         u.put(2, y, crew[id].name:sub(1, 15)); u.put(18, y, short(k), colors.yellow)
         u.bar(bx, y, bw, k / math.max(1, total), i % 2 == 1 and colors.green or colors.cyan, ("%.1f%%"):format(100 * k / math.max(1, total)))
         if t and t.time > 0 then u.put(w - 8, y, ("%d%%"):format(100 * t.busy / t.time), t.busy / t.time > 0.5 and colors.lime or colors.orange) end
@@ -537,9 +566,9 @@ if job == "base" then
         slots[i] = late and early and late.total - early.total or 0
         peak = math.max(peak, slots[i])
       end
-      local low, rows = h - 1, h - 11
+      local low, rows = h - 1, h - 10
       local cw = math.floor((w - 2) / 12)
-      u.put(2, 9, "ITEMS EVERY 5 MINUTES", colors.orange); u.put(w - 12, 9, "best " .. short(peak), colors.lightGray)
+      u.put(2, 8, "ITEMS EVERY 5 MINUTES", colors.orange); u.put(w - 12, 8, "best " .. short(peak), colors.lightGray)
       for i, k in ipairs(slots) do
         local x, tall = 2 + (i - 1) * cw, peak > 0 and math.ceil(k / peak * (rows - 1)) or 0
         for row = 0, tall - 1 do u.put(x, low - row, (" "):rep(cw - 1), nil, i == 12 and colors.lime or colors.green) end
@@ -553,14 +582,14 @@ if job == "base" then
 
   local function drawAlerts(name, screen)
     local u = page(name, screen, "ALERTS")
-    local w, h, y = u.w, u.h, 6
+    local w, h, y = u.w, u.h, 5
     u.put(2, y, "RIGHT NOW", colors.orange)
     for _, id in ipairs(sorted()) do
       local c = crew[id]
       local text = c.state:sub(1, 1) == "!" and c.state:sub(3) or os.clock() - c.at > 60 and "no signal for " .. span(os.clock() - c.at)
       if text and y < h - 6 then y = y + 1; u.put(2, y, (c.name .. ": " .. text):sub(1, w - 2), colors.red) end
     end
-    if y == 6 then y = 7; u.put(2, y, "All good, nothing needs you", colors.lime) end
+    if y == 5 then y = 6; u.put(2, y, "All good, nothing needs you", colors.lime) end
     y = y + 2
     u.put(2, y, "EARLIER", colors.orange)
     for _, a in ipairs(alerts) do
@@ -580,13 +609,13 @@ if job == "base" then
       local on = has(ores.wood, k)
       wood[i] = { (on and "+" or "-") .. k, on and colors.green or colors.gray, function() toggleWood(k) end }
     end
-    u.put(2, 6, "LUMBER brings logs, and:", colors.orange); u.row(7, 2, wood)
+    u.put(2, 5, "LUMBER brings logs, and:", colors.orange); u.row(7, 2, wood)
     for i = 1, 4 do
       walls[i] = { TABS[i], view.wall == TABS[i] and colors.blue or colors.gray, function() view.wall, ores.wall = TABS[i], TABS[i]; saveOres() end }
     end
-    u.put(2, 10, "THE WALL shows:", colors.orange); u.row(11, 2, walls)
+    u.put(2, 9, "THE WALL shows:", colors.orange); u.row(11, 2, walls)
     local old = outdated()
-    u.row(14, 3, { { old == 0 and "UP TO DATE" or updating and "UPDATING..." or ("UPDATE %d TURTLES"):format(old), old > 0 and colors.orange or colors.gray, function()
+    u.row(15, 3, { { old == 0 and "UP TO DATE" or updating and "UPDATING..." or ("UPDATE %d TURTLES"):format(old), old > 0 and colors.orange or colors.gray, function()
       if old == 0 or updating then return end
       updating, sentAt, batch, doneAt = true, {}, {}, nil
       for id, c in pairs(crew) do if c.version and c.version ~= version then batch[id] = true end end
@@ -606,23 +635,23 @@ if job == "base" then
   local function drawAdd(name, screen)
     local u = page(name, screen, "ORES")
     local w, h = u.w, u.h
-    u.put(2, 6, "ADD: ", colors.orange)
-    u.put(7, 6, ((typing .. "_"):sub(-(w - 8)) .. (" "):rep(w)):sub(1, w - 8), colors.white, colors.gray)
+    u.put(2, 5, "ADD: ", colors.orange)
+    u.put(7, 5, ((typing .. "_"):sub(-(w - 8)) .. (" "):rep(w)):sub(1, w - 8), colors.white, colors.gray)
     local verdict, message = check(typing)
     if typing == "" then message, verdict = "Type a name, or click one. Any version counts", "bad" end
     if verdict == "unknown" and sure == typing then message = "Not an ore I know. Press Enter again to add it" end
-    u.put(2, 7, message:sub(1, w - 2), verdict == "ok" and colors.lime or verdict == "unknown" and colors.orange or colors.lightGray)
+    u.put(2, 6, message:sub(1, w - 2), verdict == "ok" and colors.lime or verdict == "unknown" and colors.orange or colors.lightGray)
     local list, want, all = {}, normal((typing:gsub("%s+-?%d+", ""):gsub("%s+$", ""):gsub("%s+", "_"))), {}
     for n in pairs(KNOWN) do all[n] = true end
     for n in pairs(BAND) do if n ~= "other" then all[n] = true end end
     for n in pairs(ores.seen) do all[n] = true end
     for n in pairs(all) do if n:find(want, 1, true) then list[#list + 1] = n end end
     table.sort(list)
-    local x, y = 2, 9
+    local x, y = 2, 8
     for i, n in ipairs(list) do
       if x + #n + 2 > w then x, y = 2, y + 1 end
       if y > h - 5 then break end
-      u.big(x, y, #n + 2, 1, n, i % 2 == 1 and colors.gray or colors.blue, function() typing, sure = n, nil end)
+      u.big(x, y, #n + 2, 0, n, i % 2 == 1 and colors.gray or colors.blue, function() typing, sure = n, nil end)
       x = x + #n + 2
     end
     if ores.custom[1] then
@@ -631,7 +660,7 @@ if job == "base" then
       for i, word in ipairs(ores.custom) do
         local n = label(word)
         if x + #n + 2 > w then break end
-        u.big(x, h - 3, #n + 2, 1, n, i % 2 == 1 and colors.red or colors.magenta, function() drop(n) end)
+        u.big(x, h - 3, #n + 2, 0, n, i % 2 == 1 and colors.red or colors.magenta, function() drop(n) end)
         x = x + #n + 2
       end
     end
