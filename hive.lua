@@ -6,6 +6,7 @@
 --                        wheat,carrot,melon gives every plot its own crop, in turn; the FARM page changes them later
 --   hive ranch animal [size] [keep]  breeds cow, sheep, pig, chicken or goat in a fenced pen (5x5), keeps 8 adults
 --   hive tank            brings lava or coal from the chest behind it to every turtle that runs low (needs the GPS);
+--                        a diamond pickaxe lets it cut leaves in its way, it never digs anything else;
 --                        with a tank or cauldron in front it fills buckets there, and keeps spare ones in the chest
 --   hive tree [trees]    tree farm turtle, default 8 trees
 --   hive mine [width] [depth] [length] [all]  ore miner, default 16 wide, 20 blocks under the dock, 64 long
@@ -17,7 +18,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 36 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 37 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -1172,7 +1173,7 @@ local function move(d, tries) -- digs its way; returns false and a reason when i
       local _, b = turtle["inspect" .. SFX[d]]()
       why = b.name or "?"
       if b.name and isRare(b) then note(b, d); return false, why end
-      if st.job == "tank" or st.job == "ranch" then return false, why end -- these two never dig
+      if st.job == "ranch" or st.job == "tank" and not why:find("leaves") then return false, why end -- these two never dig, except leaves
       if b.name and protected(b, d) then sleep(1) -- maybe another turtle passing by
       elseif not dig(d, b) then return false, why end
     else
@@ -1215,16 +1216,76 @@ end
 local function goY(y) while st.y < y do climb("up") end while st.y > y do climb("down") end end
 local function goA(a) if st.a ~= a then face(a > st.a and 0 or 2) end while st.a ~= a do travel() end end
 local function goB(b) if st.b ~= b then face(b > st.b and 1 or 3) end while st.b ~= b do travel() end end
-local function fly(a, b, y) -- through open air only: over whatever stands in the way, and down again
-  if st.a ~= a or st.b ~= b then
-    local cruise = math.max(0, y) + 6
-    while st.y < cruise do must("up") end
-    local function go(h) face(h); while not move("forward", 3) do must("up") end end
-    while st.a ~= a do go(a > st.a and 0 or 2) end
-    while st.b ~= b do go(b > st.b and 1 or 3) end
+-- Look for a way around: plan the shortest route as if everything unknown were air, walk it, remember what
+-- turns out to be in the way and plan again.
+local function around(a, b, y)
+  local wall, why = {}, "?"
+  local function key(p, q, r) return p .. "," .. q .. "," .. r end
+  local lo = { math.min(st.a, a) - 12, math.min(st.b, b) - 12, math.min(st.y, y) - 6 }
+  local hi = { math.max(st.a, a) + 12, math.max(st.b, b) + 12, math.max(st.y, y) + 12 }
+  for _ = 1, 300 do
+    if st.a == a and st.b == b and st.y == y then return end
+    local function far(n) return math.abs(n[1] - a) + math.abs(n[2] - b) + math.abs(n[3] - y) end
+    local start = { st.a, st.b, st.y, g = 0 }
+    local f, seen, goal, looked = far(start), { [key(st.a, st.b, st.y)] = true }, nil, 0
+    local open, top = { [f] = { start } }, f
+    while not goal and f <= top and looked < 8000 do
+      local n = open[f] and table.remove(open[f])
+      if not n then f = f + 1
+      elseif far(n) == 0 then goal = n
+      else
+        looked = looked + 1
+        if looked % 500 == 0 then sleep(0) end
+        for d = 1, 6 do
+          local m = { n[1], n[2], n[3], g = n.g + 1, from = n }
+          if d == 5 then m[3], m.d = m[3] + 1, "up" elseif d == 6 then m[3], m.d = m[3] - 1, "down"
+          else m[1], m[2], m.d = m[1] + DIR[d - 1][1], m[2] + DIR[d - 1][2], d - 1 end
+          local k = key(m[1], m[2], m[3])
+          if not seen[k] and not wall[k] and m[1] >= lo[1] and m[1] <= hi[1] and m[2] >= lo[2] and m[2] <= hi[2] and m[3] >= lo[3] and m[3] <= hi[3] then
+            seen[k] = true
+            local e = m.g + far(m)
+            open[e] = open[e] or {}
+            table.insert(open[e], m)
+            top = math.max(top, e)
+          end
+        end
+      end
+    end
+    if not goal then break end
+    local steps = {}
+    while goal.from do table.insert(steps, 1, goal); goal = goal.from end
+    for _, n in ipairs(steps) do
+      if type(n.d) == "number" then face(n.d) end
+      local ok, what = move(type(n.d) == "number" and "forward" or n.d, 3)
+      if not ok then wall[key(n[1], n[2], n[3])], why = true, what; break end
+    end
   end
-  while st.y > y do must("down") end
-  while st.y < y do must("up") end
+  if st.a ~= a or st.b ~= b or st.y ~= y then error("Blocked by " .. why:gsub("^.*:", ""):gsub("_", " ") .. ", no way around", 0) end
+end
+local function rise(y) -- to this height, straight up if possible
+  while st.y < y do
+    if not move("up", 3) then
+      local ok, why
+      for extra = 0, 12, 4 do -- the spot right above may be solid too
+        ok, why = pcall(around, st.a, st.b, y + extra)
+        if ok then break end
+        if not tostring(why):find("^Blocked") then break end
+      end
+      if not ok then error(why, 0) end
+    end
+  end
+end
+local function fly(a, b, y) -- through open air: over whatever stands in the way, and down again
+  if st.a ~= a or st.b ~= b then
+    rise(math.max(0, y) + 6)
+    for _, leg in ipairs({ { "a", a, 0, 2 }, { "b", b, 1, 3 } }) do
+      while st[leg[1]] ~= leg[2] do
+        face(leg[2] > st[leg[1]] and leg[3] or leg[4])
+        if not move("forward", 3) then rise(st.y + 1) end
+      end
+    end
+  end
+  while st.y ~= y do if not move(st.y > y and "down" or "up", 3) then return around(a, b, y) end end
 end
 local each, toss
 local function goHome() -- sideways travel only happens at st.level, never up near the base
@@ -1390,6 +1451,7 @@ local function scoop() -- fill one bucket; returns whether there is a tank, and 
 end
 local function loadTank()
   face(0)
+  equipFrom("^minecraft:diamond_pickaxe$", peripheral.hasType("right", "modem") and "equipLeft" or "equipRight") -- to cut leaves with
   local pot = scoop()
   burn(4000)
   face(2)
@@ -2075,6 +2137,7 @@ function JOBS.tank()
           keep[n] = count(n)
           while given < 2000 and keep[n] > 0 do keep[n], given = keep[n] - 1, given + UNITS[n] end
         end
+        each(function(n) keep[n] = keep[n] or count(n) end) -- twigs and saplings from leaves stay with us
         if items["minecraft:bucket"] then for _ = 1, 15 do if not hasRoom() or not turtle.suckDown() then break end end end
         each(function(n) -- the gift, and whatever came along with the empty buckets
           local spare = n ~= BUCKET and count(n) - (keep[n] or 0) or 0
@@ -2111,7 +2174,8 @@ local function findHome() -- on the dock: learn the real coordinates as soon as 
   if st.home then return end
   local p = locate()
   if not p then return end
-  goY(st.level) -- the heading takes a step sideways, so miners do that underground
+  if st.job == "tank" then for _ = 1, 3 do if not move("up", 3) then break end end -- clear of walls, if there is room
+  else goY(st.level) end -- the heading takes a step sideways, so miners do that underground
   local under = locate()
   local h = under and gpsHeading(under)
   if h then st.home = { x = p.x, y = p.y, z = p.z, h = (h - st.h) % 4 }; st.y0 = p.y; save() end
@@ -2273,7 +2337,8 @@ local function work()
     while not (ok and r) do say("! Lost: put me back on the dock, run my job again"); sleep(5); if pending then install() end end
   else
     while not atDock() do say("! Place a chest behind me"); sleep(3) end
-    findHome()
+    local ok, why = guard(findHome)
+    if not ok then print(why) end
     print(st.home and "GPS found: I can resume after a restart" or "No GPS: leave me docked before you quit")
     autostart("resume"); save()
     if not rednet.isOpen() then st.order = "go" end
