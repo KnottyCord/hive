@@ -4,7 +4,8 @@
 --                        plots of 9x9: 4 is a line of four straight ahead, 3x3 is a square (ahead x right)
 --                        wheat,carrot,melon gives every plot its own crop, in turn; the FARM page changes them later
 --   hive ranch animal [size] [keep]  breeds cow, sheep, pig, chicken or goat in a fenced pen (5x5), keeps 8 adults
---   hive tank            brings lava or coal from the chest behind it to every turtle that runs low (needs the GPS)
+--   hive tank            brings lava or coal from the chest behind it to every turtle that runs low (needs the GPS);
+--                        with a tank or cauldron in front it fills buckets there, and keeps spare ones in the chest
 --   hive tree [trees]    tree farm turtle, default 8 trees
 --   hive mine [width] [depth] [length] [all]  ore miner, default 16 wide, 20 blocks under the dock, 64 long
 --                        add "shift 14" to dig 14 blocks further right, so that docks can stand side by side
@@ -15,7 +16,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 29 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 30 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -442,13 +443,13 @@ if job == "base" then
       end
       u.put(sx, y, status:sub(1, sw), lost and colors.lightGray or bad and colors.red or colors.white)
       if bad and not lost then u.put(sx, y + 1, rest:sub(1, sw), colors.red) -- the rest of the message
-      elseif not cx and c.box and c.box >= 0.8 then u.put(sx, y + 1, ("Chest %d%% full"):format(c.box * 100), colors.orange)
+      elseif not cx and c.job ~= "tank" and c.box and c.box >= 0.8 then u.put(sx, y + 1, ("Chest %d%% full"):format(c.box * 100), colors.orange)
       elseif t.done then
         local note = ("%d%%"):format(t.done * 100)
         if t.left and not resting(c.state) then note = note .. "  " .. span(t.left) .. " left" end
         u.bar(sx, y + 1, sw, t.done, colors.purple, note)
       else u.put(sx, y + 1, (c.ores and oresOf(id):gsub("@%S+", ""):gsub(" ", ", ") or ""):sub(1, sw), colors.lightGray) end
-      if cx and c.box then u.bar(cx, y, 7, c.box, c.box >= 0.9 and colors.red or c.box >= 0.7 and colors.orange or colors.green, ("%d%%"):format(c.box * 100), pad) end
+      if cx and c.box then u.bar(cx, y, 7, c.box, c.job == "tank" and colors.green or c.box >= 0.9 and colors.red or c.box >= 0.7 and colors.orange or colors.green, ("%d%%"):format(c.box * 100), pad) end
       local fuel = math.min(1, c.fuel / 2000)
       local shade = fuel > 0.5 and colors.green or fuel > 0.2 and colors.orange or colors.red
       u.bar(fx, y, 7, fuel, shade, ("%d%%"):format(fuel * 100), pad)
@@ -698,7 +699,7 @@ if job == "base" then
     for _, id in ipairs(sorted()) do
       local c = crew[id]
       local text = c.state:sub(1, 1) == "!" and c.state:sub(3) or os.clock() - c.at > 60 and "no signal for " .. span(os.clock() - c.at)
-        or c.box and c.box >= 0.8 and ("storage chest %d%% full"):format(c.box * 100)
+        or c.job ~= "tank" and c.box and c.box >= 0.8 and ("storage chest %d%% full"):format(c.box * 100)
       if text and y < h - 6 then y = y + 1; u.put(2, y, (c.name .. ": " .. text):sub(1, w - 2), colors.red) end
     end
     if y == 5 then y = 6; u.put(2, y, "All good, nothing needs you", colors.lime) end
@@ -855,7 +856,7 @@ if job == "base" then
             if c.job == "tank" and id ~= a then rednet.send(id, { call = { id = a, name = b.name, x = b.home.x, y = b.home.y, z = b.home.z } }, PROTO) end
           end
         end
-        if b.box and b.box >= 0.8 then alert(a .. "box", ("%s: storage chest %d%% full"):format(b.name, b.box * 100)) elseif b.box and b.box < 0.6 then seen[a .. "box"] = nil end
+        if b.job ~= "tank" and b.box and b.box >= 0.8 then alert(a .. "box", ("%s: storage chest %d%% full"):format(b.name, b.box * 100)) elseif b.box and b.box < 0.6 then seen[a .. "box"] = nil end
         if b.boss and b.boss ~= os.getComputerID() then b.state = "! Linked to another PC" end
         if updating and b.version and b.version ~= version then batch[a] = true end
         if updating and b.version ~= version and b.version and os.clock() - (sentAt[a] or -60) > 10 then
@@ -1282,16 +1283,28 @@ local function waitForChest() -- facing it
   end
   return true
 end
--- The tanker: takes fuel out of the chest behind it, or lava out of a cauldron in front of it
-local function scoop() -- a pipe or a Refined Storage exporter keeps filling the cauldron
+-- The tanker: takes fuel out of the chest behind it, or lava out of a tank or cauldron in front of it
+local BUCKET, LAVA = "minecraft:bucket", "minecraft:lava_bucket"
+local function scoop() -- fill one bucket; returns whether there is a tank, and what is wrong with it
   local ok, b = turtle.inspect()
-  if ok and b.name == "minecraft:lava_cauldron" and hasRoom() then
-    for s = 1, 16 do
-      local i = turtle.getItemDetail(s)
-      if i and i.name == "minecraft:bucket" then turtle.select(s); turtle.place(); break end
+  local tank = peripheral.hasType("front", "fluid_storage")
+  if not (ok and (tank or b.name:find("cauldron"))) then return false end
+  local ready = b.name == "minecraft:lava_cauldron"
+  if tank then
+    local list = peripheral.call("front", "tanks")
+    for _, t in pairs(type(list) == "table" and list or {}) do
+      if t.name == "minecraft:lava" then ready = ready or t.amount >= 1000
+      elseif t.name and t.name ~= "minecraft:empty" and (t.amount or 0) > 0 then return true, "The tank has " .. t.name:gsub("^.*:", ""):gsub("_", " ") .. " in it, not lava" end
     end
   end
-  return ok and b.name:find("cauldron") ~= nil
+  local had = count(LAVA)
+  if not ready or had >= 12 or count(BUCKET) == 0 or not hasRoom() then return true end
+  for s = 1, 16 do
+    local i = turtle.getItemDetail(s)
+    if i and i.name == BUCKET then turtle.select(s); turtle.place(); break end
+  end
+  if count(LAVA) == had then return true, "Cannot take lava from this block, use a Mekanism tank" end
+  return true
 end
 local function loadTank()
   face(0)
@@ -1299,15 +1312,25 @@ local function loadTank()
   burn(4000)
   face(2)
   if not waitForChest() then return end
-  local function rest(n) return not isFuel(n) and not (pot and n == "minecraft:bucket") end
-  -- ponytail: sees the first dozen stacks of the chest only, so keep other things out of it
-  for _ = 1, 12 do
-    local free = 0
-    for s = 1, 16 do if turtle.getItemCount(s) == 0 then free = free + 1 end end
-    if free < 4 or not turtle.suck() then break end
+  local function sort() -- into the chest: everything that is no use on board, and with a tank the spare lava too
+    local lava, empty = 0, 0
+    each(function(n)
+      if n == LAVA then lava = lava + 1 elseif n == BUCKET then empty = empty + 1 end
+      if n == LAVA and pot and lava > 8 or n == BUCKET and (not pot or empty > 3) or n ~= BUCKET and not isFuel(n) then turtle.drop() end
+    end)
   end
-  burn(4000)
-  each(function(n) if rest(n) then turtle.drop() end end)
+  sort()
+  local _, stock, items = contents("front")
+  if not pot or count(LAVA) < 8 and stock > 0 or count(BUCKET) == 0 and items[BUCKET] then
+    -- ponytail: sees the first dozen stacks of the chest only, so keep other things out of it
+    for _ = 1, 12 do
+      local free = 0
+      for s = 1, 16 do if turtle.getItemCount(s) == 0 then free = free + 1 end end
+      if free < 4 or not turtle.suck() then break end
+    end
+    burn(4000)
+    sort()
+  end
   face(0)
 end
 local function emptyBucket()
@@ -1925,14 +1948,18 @@ function JOBS.tank()
   if not st.home then say("! Tanker needs the GPS"); sleep(10); return end
   for _ = 1, 60 do
     if st.order == "home" or pending then return end
-    local pot, units, full = scoop(), 0, count("minecraft:lava_bucket")
+    local pot, wrong = scoop()
+    local units, full, empty = 0, count(LAVA), count(BUCKET)
     for n, k in pairs(UNITS) do units = units + k * count(n) end
     local pick
     for id, c in pairs(calls) do
       if os.clock() - c.at < 20 and os.clock() - (served[id] or -1000) > 600 and (not pick or c.at < pick.at) then pick = c end
     end
-    if units == 0 then say(pick and "! Tanker needs lava or coal in its chest" or pot and "Docked, waiting for lava" or "Docked, nothing to bring")
-    else say(full > 0 and ("Docked with %d lava"):format(full) or "Docked with coal") end
+    if wrong then say("! " .. wrong)
+    elseif pot and full >= 12 then say((st.box or 0) < 1 and "Filling the chest" or "Docked, all full of lava")
+    elseif units == 0 then
+      say(pot and empty == 0 and "! Tanker needs empty buckets" or pot and "Docked, waiting for lava" or pick and "! Tanker needs lava or coal in its chest" or "Docked, nothing to bring")
+    else say((full > 0 and ("Docked with %d lava"):format(full) or "Docked with coal") .. (pot and empty == 0 and ", no empty buckets" or "")) end
     if pick and units > 0 and (units >= 4000 or not pot) then
       local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
       local dx, dz = pick.x - st.home.x, pick.z - st.home.z
@@ -1950,6 +1977,7 @@ function JOBS.tank()
       else say("! No fuel chest on top of " .. pick.name); sleep(6) end
       return
     end
+    if pot and full >= 12 and (st.box or 0) < 1 then return "Filling the chest" end -- make room on board
     sleep(1)
   end
 end
