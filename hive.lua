@@ -15,11 +15,12 @@
 --   hive find            pocket computer: where every turtle is, with an arrow that leads you there
 --   hive url link         main computer: fetch new versions from this link by itself ("hive url off" stops it)
 --   hive gps x y z       GPS host computer (4 needed), its own F3 block coords
+-- Its tunnels are two blocks high, so that a person can walk through them.
 -- The miner only touches the 1x1 column under its dock until it is [depth] blocks down.
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 42 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 43 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -794,7 +795,7 @@ if job == "base" then
         local y, c, p, t = 8 + i, crew[id], book.where[id], track[id]
         local quiet = not c or os.clock() - c.at > 60
         u.put(2, y, (c and c.name or p.name):sub(1, 11), quiet and colors.red or colors.white)
-        u.put(14, y, p and ("%d %d %d"):format(p.x, p.y, p.z) or "unknown", p and colors.white or colors.lightGray)
+        u.put(14, y, p and ((p.about and "~" or "") .. ("%d %d %d"):format(p.x, p.y, p.z)) or "unknown", p and colors.white or colors.lightGray)
         if p and here then u.put(31, y, way(p.x - here[1], p.z - here[3]), colors.lightBlue) end
         u.put(40, y, short(book.by[id] or 0), colors.yellow)
         if quiet then u.put(47, y, p and span((os.epoch("utc") - p.t) / 1000) or "gone", colors.red)
@@ -1029,7 +1030,7 @@ if job == "base" then
         follow(a, b)
         if b.got then count(a, b.got) end
         if b.lava then countLava(b.lava) end
-        if b.pos and not twins[a] then book.where[a] = { name = b.name, x = b.pos.x, y = b.pos.y, z = b.pos.z, t = os.epoch("utc") } end
+        if b.pos and not twins[a] then book.where[a] = { name = b.name, x = b.pos.x, y = b.pos.y, z = b.pos.z, about = b.pos.about, t = os.epoch("utc") } end
         if want[a] == b.order then want[a] = nil end
         if want[a] then rednet.send(a, { order = want[a] }, PROTO) end
         if b.ores and b.ores ~= oresOf(a) then rednet.send(a, { ores = oresOf(a) }, PROTO) end
@@ -1368,10 +1369,23 @@ local function back()
     turn(true); turn(true); must("forward"); turn(true); turn(true)
   end
 end
+local driving = false -- opening a new tunnel, where veins are followed
+local function headroom() -- make the tunnel two high; never above the depth asked for
+  if st.y >= -(st.depth or -st.level) then return end
+  for _ = 1, 8 do
+    local ok, b = turtle.inspectUp()
+    if not ok or b.name == "minecraft:lava" or b.name == "minecraft:water" then return end
+    if isRare(b) then return note(b, "up") end
+    if driving and (isOre(b) or custom(b)) then return end -- the start of a vein: follow() takes it
+    if protected(b, "up") or not dig("up", b) then return end
+    if not (b.name:find("gravel") or b.name:find("sand") or b.name:find("powder")) then return end
+    sleep(0.5) -- more of it may be falling down
+  end
+end
 local function travel() -- one step sideways; underground, pass below whatever cannot be dug (turtles, chests, rare ore)
   if st.job ~= "mine" or st.y >= 0 then return must("forward") end
   for _ = 1, 10 do
-    if move("forward", math.random(3, 8)) then return end -- random, so two turtles do not dodge in step
+    if move("forward", math.random(3, 8)) then return headroom() end -- random, so two turtles do not dodge in step
     must("down")
   end
   must("forward")
@@ -1823,13 +1837,14 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
     for _, l in ipairs(layers) do if math.abs(l - y) < 3 then return end end
     layers[#layers + 1] = y
   end
+  local top = ceil - 1 -- room for the upper half of the tunnel
   if st.all then
     local low = st.y0 and -59 - st.y0 or -400
-    for y = ceil, low, -4 do layer(y, low, ceil) end
+    for y = top, low, -4 do layer(y, low, top) end
   else
     for k = 0, 40 do for o in st.ores:gmatch("%S+") do
       local range = band(o)
-      local low, high = math.max(range[1], -59) - st.y0, math.min(range[2] - st.y0, ceil)
+      local low, high = math.max(range[1], -59) - st.y0, math.min(range[2] - st.y0, top)
       local best = math.max(low, math.min(high, (BEST[o] or math.floor((range[1] + range[2]) / 2)) - st.y0))
       if low <= high then layer(best + 4 * k, low, high); layer(best - 4 * k, low, high) end
     end end
@@ -1865,7 +1880,7 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
       local ok, ahead = turtle.inspect()
       if ok and ahead.name == "minecraft:lava" then lava(ahead, "forward") end
       local hit = ok and ore(ahead, 0, 0, st.y) ~= nil
-      travel()
+      driving = true; travel(); driving = false
       if st.y < st.level then move("up", 2) end -- back up after passing below something
       follow(ore, 0, not hit and "ends" or nil)
     end
@@ -2507,12 +2522,17 @@ local function radio()
         pos = { x = st.home.x + st.a * f[1] + st.b * s[1], y = st.home.y + st.y, z = st.home.z + st.a * f[2] + st.b * s[2] }
       elseif turns % 5 == 0 then -- not sure of ourselves: ask the GPS, now and then
         local x, y, z = gps.locate(1)
-        if x then pos = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5) } end
+        if x then pos = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5) }
+        elseif st.home then -- lost, but the last known place is right to about a block
+          local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
+          pos = { x = st.home.x + st.a * f[1] + st.b * s[1], y = st.home.y + st.y, z = st.home.z + st.a * f[2] + st.b * s[2], about = true }
+        end
       end
       turns = turns + 1
       local f = fuel()
       if state:find("^Docked") or state:find("%d/%d+$") then measure() end
-      local where = st.y0 and (state:find("^Tunnel") or state:find("^Lava")) and (" Y" .. st.y0 + st.y) or ""
+      local where = st.y0 and (state:find("^Tunnel") or state:find("^Lava")) and (" Y" .. st.y0 + st.y)
+        or not st.home and state:find("^! Lost") and (" (%d ahead, %d right, %d down from its dock)"):format(st.a, st.b, -st.y) or ""
       rednet.broadcast({ run = RUN, pos = pos, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
