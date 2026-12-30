@@ -18,7 +18,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 37 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 38 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -2334,7 +2334,12 @@ local function work()
   if job == "resume" then
     say("Locating")
     local ok, r = guard(findPlace)
-    while not (ok and r) do say("! Lost: put me back on the dock, run my job again"); sleep(5); if pending then install() end end
+    while not (ok and r) do
+      say(st.home and not locate() and "! No GPS signal: waiting for it to find my place" or "! Lost: put me back on the dock, run my job again")
+      sleep(5)
+      if pending then install() end
+      if st.home and locate() then ok, r = guard(findPlace) end -- after a server restart the GPS may wake up later than we do
+    end
   else
     while not atDock() do say("! Place a chest behind me"); sleep(3) end
     local ok, why = guard(findHome)
