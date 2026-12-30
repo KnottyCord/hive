@@ -17,7 +17,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 33 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 34 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -91,6 +91,7 @@ end
 
 local function autostart(cmd)
   local f = fs.open("startup.lua", "w")
+  f.write(("if not fs.exists(%q) and fs.exists('hive.new') then fs.move('hive.new', %q) end\n"):format(PROGRAM, PROGRAM)) -- power cut during an update
   f.write(("shell.run(%q)\n"):format("hive " .. cmd))
   f.close()
 end
@@ -2201,11 +2202,15 @@ local function handle(from, m)
     local f = fs.open("hive.new", "w")
     if not f then refused = "cannot write the file"; return end
     f.write(m.code); f.close()
-    pending, refused = true, nil
+    pending, refused = m.code, nil -- kept in memory too, see install()
     print("Update received")
   end
 end
 local function install() -- only ever called on the dock, where a restart is always safe
+  if not fs.exists("hive.new") then -- it did vanish once: write it again from memory
+    local f = fs.open("hive.new", "w"); f.write(pending); f.close()
+  end
+  autostart("resume")
   fs.delete(PROGRAM); fs.move("hive.new", PROGRAM)
   os.reboot()
 end
