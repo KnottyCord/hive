@@ -1,5 +1,6 @@
 -- HIVE: turtle colony for CC:Tweaked (ATM10, Minecraft 1.21.1)
---   hive base [x y z]    control room (computer + monitors + speakers + modem); with its own coordinates it is a GPS host too
+--   hive base [x y z]    control room (computer + monitors + speakers + modem); a GPS host too: it finds its own
+--                        place from three "hive gps" computers high above it, or type the coordinates
 --   hive farm crop [plots] farm turtle: wheat, carrot, potato, beetroot, melon, pumpkin or a full seed id
 --                        plots of 9x9: 4 is a line of four straight ahead, 3x3 is a square (ahead x right)
 --                        wheat,carrot,melon gives every plot its own crop, in turn; the FARM page changes them later
@@ -16,7 +17,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 30 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 31 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -733,7 +734,7 @@ if job == "base" then
       updating, sentAt, batch, doneAt = true, {}, {}, nil
       for id, c in pairs(crew) do if c.version and c.version ~= version then batch[id] = true end end
     end }, { ores.mute and "SOUND: OFF" or "SOUND: ON", ores.mute and colors.gray or colors.green, function() ores.mute = not ores.mute; saveOres() end } })
-    u.put(2, 18, "Automatic updates: " .. (fs.exists("hive.url") and "on" or "off") .. "   GPS computer: " .. (here and "yes" or "no"), colors.lightGray)
+    u.put(2, 18, "Automatic updates: " .. (fs.exists("hive.url") and "on" or "off") .. "   GPS: " .. (here and ("%d %d %d"):format(here[1], here[2], here[3]) or "not found"), colors.lightGray)
     local env = peripheral.find("environment_detector")
     if env then
       local ok, line = pcall(function()
@@ -900,6 +901,53 @@ if job == "base" then
       sleep(60)
     end
   end
+  -- Where am I? Three GPS hosts leave two answers, mirrored in their plane. They hang in the sky, so it is the lower one.
+  local function place(p, q, s) -- each { x, y, z, distance }
+    local function sub(a, b) return { a[1] - b[1], a[2] - b[2], a[3] - b[3] } end
+    local function dot(a, b) return a[1] * b[1] + a[2] * b[2] + a[3] * b[3] end
+    local function mix(a, k, b) return { a[1] + k * b[1], a[2] + k * b[2], a[3] + k * b[3] } end
+    local o, pq, ps = { 0, 0, 0 }, sub(q, p), sub(s, p)
+    local d = math.sqrt(dot(pq, pq))
+    if d < 1 then return end
+    local ex = mix(o, 1 / d, pq)
+    local i = dot(ex, ps)
+    local ey = mix(ps, -i, ex)
+    local j = math.sqrt(dot(ey, ey))
+    if j < 1 then return end -- in one line
+    ey = mix(o, 1 / j, ey)
+    local ez = { ex[2] * ey[3] - ex[3] * ey[2], ex[3] * ey[1] - ex[1] * ey[3], ex[1] * ey[2] - ex[2] * ey[1] }
+    local x = (p[4] ^ 2 - q[4] ^ 2 + d ^ 2) / (2 * d)
+    local y = (p[4] ^ 2 - s[4] ^ 2 - x ^ 2 + (x - i) ^ 2 + j ^ 2) / (2 * j)
+    local z = math.sqrt(math.max(0, p[4] ^ 2 - x ^ 2 - y ^ 2))
+    if ez[2] > 0 then z = -z end
+    local at, off = mix(mix(mix(p, x, ex), y, ey), z, ez), 0
+    for n = 1, 3 do local whole = math.floor(at[n] + 0.5); off = math.max(off, math.abs(at[n] - whole)); at[n] = whole end
+    return off < 0.2 and at or nil -- modems measure exactly, so anything else means a host with wrong coordinates
+  end
+  local function surveyor()
+    while true do
+      local modem = peripheral.find("modem", function(_, m) return m.isWireless() end)
+      if modem then
+        modem.open(GPS); modem.transmit(GPS, GPS, "PING")
+        local hosts, timer = {}, os.startTimer(2)
+        while true do
+          local ev, id, channel, _, m, far = os.pullEvent()
+          if ev == "timer" and id == timer then break end
+          if ev == "modem_message" and channel == GPS and far and type(m) == "table" and tonumber(m[1]) and tonumber(m[2]) and tonumber(m[3]) then
+            hosts[#hosts + 1] = { m[1], m[2], m[3], far }
+          end
+        end
+        local at
+        for a = 1, #hosts do for b = a + 1, #hosts do for c = b + 1, #hosts do at = at or place(hosts[a], hosts[b], hosts[c]) end end end
+        if at and not (here and here[1] == at[1] and here[2] == at[2] and here[3] == at[3]) then
+          here = at
+          local f = fs.open("hive.pos", "w"); f.write(textutils.serialize(at)); f.close()
+          hint = ("My position: %d %d %d"):format(at[1], at[2], at[3])
+        end
+      end
+      sleep(60)
+    end
+  end
   local function clerk() while true do sample(); sleep(60) end end
   local function stocker() -- Refined Storage or AE2 through a bridge from Advanced Peripherals
     while true do
@@ -923,7 +971,7 @@ if job == "base" then
     end
   end
   chime(12)
-  local ok, err = pcall(parallel.waitForAny, painter, listener, fetcher, clerk, stocker)
+  local ok, err = pcall(parallel.waitForAny, painter, listener, fetcher, clerk, stocker, surveyor)
   if not ok and err ~= "Terminated" then -- keep looking for a repaired version, whatever went wrong
     term.setBackgroundColor(colors.black); term.clear(); term.setCursorPos(1, 1)
     print("The control room stopped: " .. tostring(err))
@@ -931,6 +979,8 @@ if job == "base" then
     typing = nil
     fetcher()
   end
+  term.setBackgroundColor(colors.black); term.setTextColor(colors.white); term.clear(); term.setCursorPos(1, 1)
+  print("HIVE is stopped. You can type here now.\nTo start it again: hive base")
   return
 end
 
