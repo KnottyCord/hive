@@ -17,7 +17,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 34 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 35 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -72,6 +72,7 @@ local function words(text) local t = {}; for w in text:gmatch("%S+") do t[#t + 1
 
 -- Our own source and a fingerprint of it, so the control room can spot and update old copies
 local PROGRAM = shell.getRunningProgram()
+local RUN = ("%s.%d"):format(tostring(os.epoch and os.epoch("utc") or os.clock()), math.random(1, 1e9)) -- different every time a turtle starts
 local function source()
   local f = fs.open(PROGRAM, "r"); local text = f.readAll(); f.close()
   return text
@@ -132,6 +133,7 @@ if job == "base" then
     end
   end
   local crew, want, alerts, seen, buttons = {}, {}, {}, {}, {}
+  local runs, twins = {}, {} -- starts heard per ID: when an earlier one speaks again, two turtles share that ID
   local code = source()
   local version, updating, sentAt = fingerprint(code), false, {}
   if fs.exists("hive.push") then fs.delete("hive.push"); updating = true end -- we just fetched a new version: pass it on
@@ -843,6 +845,16 @@ if job == "base" then
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.state then
         b.at = os.clock()
         local before = crew[a]
+        local r = runs[a] or {}
+        runs[a] = r
+        if b.run and b.run ~= r.last then
+          if r[b.run] then twins[a] = { at = os.clock(), text = twins[a] and twins[a].text or b.name == before.name and "Two turtles named " .. b.name .. " share it" or before.name .. " and " .. b.name .. " share it" } end
+          r[b.run], r.last = true, b.run
+        end
+        if twins[a] then
+          if os.clock() - twins[a].at > 30 then twins[a] = nil
+          else b.name, b.state = "ID " .. a, "! " .. twins[a].text .. ", replace one" end
+        end
         if before and before.state:sub(1, 1) == "!" and b.state:sub(1, 1) ~= "!" then seen[a .. before.state] = nil end -- solved: may be reported again
         crew[a] = b
         follow(a, b)
@@ -2221,7 +2233,7 @@ local function radio()
       local f = fuel()
       if state:find("^Docked") or state:find("%d/%d+$") then measure() end
       local where = st.y0 and (state:find("^Tunnel") or state:find("^Lava")) and (" Y" .. st.y0 + st.y) or ""
-      rednet.broadcast({ name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
+      rednet.broadcast({ run = RUN, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
         job = st.job, box = st.box, need = hungry() or nil, home = st.home,
