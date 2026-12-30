@@ -17,7 +17,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 32 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 33 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -666,7 +666,7 @@ if job == "base" then
     if u.free then u.put(2, 4, (c.name .. ": " .. (c.state:gsub("^! ", ""))):sub(1, w - 15), c.state:sub(1, 1) == "!" and colors.red or colors.lime) end
     local cols = c.cols and c.cols > 1 and c.cols or math.min(5, #now)
     local rows = math.ceil(#now / cols)
-    local gap = math.max(1, math.min(3, math.floor((h - 12) / rows)))
+    local gap = math.max(1, math.min(3, math.floor((h - 13) / rows)))
     local bw = math.floor((w - 1) / cols) - 1
     for p = 1, #now do
       local x, y = 2 + (p - 1) % cols * (bw + 1), 6 + math.floor((p - 1) / cols) * gap
@@ -674,6 +674,10 @@ if job == "base" then
       local text = now[p] ~= wanted[p] and "> " .. wanted[p] or g and crop:sub(1, bw - 5) .. (" %d%%"):format(g) or crop
       local shade = now[p] ~= wanted[p] and colors.purple or not g and colors.gray or g >= 75 and colors.green or g >= 35 and colors.orange or colors.brown
       u.big(x, y, bw, gap - 1, text, plotAt == p and colors.white or shade, function() plotAt = plotAt ~= p and p or nil end, plotAt == p and colors.black or colors.white)
+    end
+    local old = c.version and c.version ~= version
+    if 6 + rows * gap <= h - 7 then
+      u.put(2, h - 7, old and "This turtle still runs an old version" or "WATER: " .. (c.pond or "?"), (old or c.pond ~= "endless") and colors.orange or colors.lightBlue)
     end
     u.put(2, h - 6, plotAt and ("PLOT %d GROWS:"):format(plotAt) or "EVERY PLOT GROWS (tap one to change only that):", colors.orange)
     local list = {}
@@ -1324,7 +1328,7 @@ local function reach() -- steps to the far end of the work
 end
 local function hungry() -- should a tanker come by?
   if st.job == "tank" or fuel() == math.huge then return false end
-  return fuel() + (st.top or 0) < (st.job == "tree" and 1000 or 2500 + 2 * reach())
+  return fuel() + (st.top or 0) < (st.job == "tree" and 1000 or 1500 + 2 * reach())
 end
 local function waitForChest() -- facing it
   while not peripheral.hasType("front", "inventory") do
@@ -1960,7 +1964,11 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
   local title = mixed and "Crops" or crops[1]:gsub("^.*:", ""):gsub("_seeds$", "")
   say(("%s %d/%d"):format(title, planted, total))
   st.fresh = nil
-  for _ = 1, need[1] and 120 or st.full and 900 or 300 do if st.order == "home" or pending or st.fresh then break end sleep(1) end
+  local had = count("minecraft:water_bucket")
+  for _ = 1, need[1] and 120 or st.full and 900 or 300 do 
+    if st.order == "home" or pending or st.fresh or not st.pond and count("minecraft:water_bucket") > had then break end -- new water: use it now
+    sleep(1)
+  end
 end
 
 -- Animals in a pen of size x size, the fence around it starting two blocks ahead of the dock. We fly two blocks above
@@ -2021,11 +2029,12 @@ function JOBS.tank()
       if os.clock() - c.at < 20 and os.clock() - (served[id] or -1000) > 600 and (not pick or c.at < pick.at) then pick = c end
     end
     if wrong then say("! " .. wrong)
+    elseif pot and empty == 0 and (st.box or 0) < 1 then say(units >= 2000 and "! Out of empty buckets, add more" or "! Out of buckets, add empty ones") -- the chest could hold more
     elseif pot and full >= 12 then say((st.box or 0) < 1 and "Filling the chest" or "Docked, all full of lava")
     elseif units == 0 then
-      say(pot and empty == 0 and "! Tanker needs empty buckets" or pot and "Docked, waiting for lava" or pick and "! Tanker needs lava or coal in its chest" or "Docked, nothing to bring")
-    else say((full > 0 and ("Docked with %d lava"):format(full) or "Docked with coal") .. (pot and empty == 0 and ", no empty buckets" or "")) end
-    if pick and units > 0 and (units >= 4000 or not pot) then
+      say(pot and "Docked, waiting for lava" or "! No lava or coal in my chest")
+    else say((full > 0 and ("Docked with %d lava"):format(full) or "Docked with coal")) end
+    if pick and units > 0 and (units >= 2000 or not pot) then
       local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
       local dx, dz = pick.x - st.home.x, pick.z - st.home.z
       local a, b, y = dx * f[1] + dz * f[2], dx * s[1] + dz * s[2], pick.y - st.home.y + 2
@@ -2037,8 +2046,16 @@ function JOBS.tank()
       fly(a, b, y)
       if peripheral.hasType("bottom", "inventory") then
         local _, there, items = contents("bottom")
+        local keep, given = {}, there -- two buckets of lava are enough, or as much coal
+        for _, n in ipairs({ LAVA, "minecraft:coal_block", "minecraft:blaze_rod", "minecraft:charcoal", "minecraft:coal" }) do
+          keep[n] = count(n)
+          while given < 2000 and keep[n] > 0 do keep[n], given = keep[n] - 1, given + UNITS[n] end
+        end
         if items["minecraft:bucket"] then for _ = 1, 15 do if not hasRoom() or not turtle.suckDown() then break end end end
-        if there < 6000 or items["minecraft:bucket"] then each(function(n) if n ~= "minecraft:bucket" then turtle.dropDown() end end) end
+        each(function(n) -- the gift, and whatever came along with the empty buckets
+          local spare = n ~= BUCKET and count(n) - (keep[n] or 0) or 0
+          if spare > 0 then turtle.dropDown(math.min(spare, turtle.getItemCount())) end
+        end)
       else say("! No fuel chest on top of " .. pick.name); sleep(6) end
       return
     end
@@ -2203,7 +2220,7 @@ local function radio()
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
         job = st.job, box = st.box, need = hungry() or nil, home = st.home,
-        crops = st.crops, grow = st.grow, cols = st.plots and st.plots[2], seeds = st.job == "farm" and (st.seeds or false) or nil,
+        crops = st.crops, grow = st.grow, pond = st.job == "farm" and (st.pond and "endless" or count("minecraft:water_bucket") .. " of 2 buckets") or nil, cols = st.plots and st.plots[2], seeds = st.job == "farm" and (st.seeds or false) or nil,
         wood = st.job == "tree" and st.wood or nil, boss = st.base, refused = refused }, PROTO)
       local stop = os.clock() + 2
       while os.clock() < stop do
