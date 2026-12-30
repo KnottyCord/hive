@@ -12,14 +12,14 @@
 --   hive mine [width] [depth] [length] [all]  ore miner, default 16 wide, 20 blocks under the dock, 64 long
 --                        add "shift 14" to dig 14 blocks further right, so that docks can stand side by side
 --                        "all" searches every height: use it outside the Overworld
---   hive find            pocket computer: where every turtle is, seen from where you stand
+--   hive find            pocket computer: where every turtle is, with an arrow that leads you there
 --   hive url link         main computer: fetch new versions from this link by itself ("hive url off" stops it)
 --   hive gps x y z       GPS host computer (4 needed), its own F3 block coords
 -- The miner only touches the 1x1 column under its dock until it is [depth] blocks down.
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 40 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 41 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -107,50 +107,148 @@ end
 ---------------------------------------------------------------- FINDER
 if job == "find" then
   if not openModem() then error("This needs a wireless or ender modem", 0) end
-  local list, me, first, heard = {}, nil, 1, nil
-  local function draw()
-    local w, h = term.getSize()
-    term.setBackgroundColor(colors.black); term.clear()
-    local function put(x, y, text, color) term.setCursorPos(x, y); term.setTextColor(color or colors.white); term.write(tostring(text):sub(1, w - x + 1)) end
+  local real = term.current()
+  local w, h = real.getSize()
+  local t = window.create(real, 1, 1, w, h, false) -- drawn hidden, so it does not flicker
+  local list, me, heard, sel, aim = {}, nil, nil, nil, false -- sel: chosen turtle; aim: show the arrow to it
+  local anchor, heading -- where we last measured our walking direction, and that direction (0 = north, clockwise)
+  local atan = math.atan2 or math.atan
+  local function put(x, y, text, color, bg)
+    t.setCursorPos(x, y); t.setTextColor(color or colors.white); t.setBackgroundColor(bg or colors.black); t.write(tostring(text):sub(1, w - x + 1))
+  end
+  local function mid(y, text, color) put(math.max(1, math.floor((w - #text) / 2) + 1), y, text, color) end
+  local function key(p) return p.id or p.name end
+  local function chosen() for i, p in ipairs(list) do if key(p) == sel then return i, p end end end
+  local function height(p) -- up or down from our feet
+    local up = p.y - math.floor(me[2] - 1.5)
+    return math.abs(up) > 2 and ("%d %s"):format(math.abs(up), up > 0 and "up" or "down") or nil
+  end
+  local function drawList()
     put(1, 1, "WHERE ARE MY TURTLES", colors.orange)
-    put(1, 2, me and ("You: %d %d %d"):format(me[1], me[2], me[3]) or "You: no GPS here", colors.lightGray)
+    put(1, 2, me and ("You: %d %d %d"):format(math.floor(me[1]), math.floor(me[2] - 1.5), math.floor(me[3])) or "You: no GPS here", colors.lightGray)
     if not heard then put(1, 4, "Asking the main computer...") end
-    local fit = math.floor((h - 3) / 3)
-    first = math.max(1, math.min(first, #list - fit + 1))
+    local fit = math.floor((h - 4) / 3)
+    local at = chosen() or 1
+    if list[at] then sel = key(list[at]) end
+    local first = math.max(1, math.min(at - math.floor(fit / 2), #list - fit + 1))
     for i = first, math.min(#list, first + fit - 1) do
-      local t, y = list[i], 4 + (i - first) * 3
-      put(1, y, t.name, t.old > 60 and colors.red or colors.lime)
-      if t.old > 60 then put(math.max(#t.name + 2, 13), y, ("silent %dmin"):format(t.old / 60), colors.red) end
-      put(2, y + 1, ("%d %d %d"):format(t.x, t.y, t.z))
-      if me then
-        local up = t.y - me[2]
-        put(2, y + 2, way(t.x - me[1], t.z - me[3]) .. (math.abs(up) > 2 and (", %d %s"):format(math.abs(up), up > 0 and "up" or "down") or ""), colors.lightBlue)
+      local p, y = list[i], 4 + (i - first) * 3
+      put(1, y, (i == at and ">" or " ") .. p.name, p.old > 60 and colors.red or colors.lime)
+      if p.old > 60 then put(math.max(#p.name + 3, 13), y, ("silent %dmin"):format(p.old / 60), colors.red) end
+      put(3, y + 1, ("%d %d %d"):format(p.x, p.y, p.z))
+      if me then put(3, y + 2, way(p.x + 0.5 - me[1], p.z + 0.5 - me[3]) .. (height(p) and ", " .. height(p) or ""), colors.lightBlue) end
+    end
+    put(1, h, "Up/Down, Enter: LOCATE", colors.lightGray)
+  end
+  local function arrow(turn, top, rows, color) -- pixels are 2 x 3 per character
+    local pw, ph = w * 2, rows * 3
+    local size = math.min(pw, ph) / 2
+    local sin, cos = math.sin(turn), math.cos(turn)
+    local function inside(px, py)
+      local x, y = (px + 0.5 - pw / 2) / size, (py + 0.5 - ph / 2) / size
+      local ahead, side = x * sin - y * cos, math.abs(x * cos + y * sin)
+      return ahead > 0 and side <= (1 - ahead) * 0.75 or ahead <= 0 and ahead > -0.85 and side < 0.24
+    end
+    for row = 0, rows - 1 do
+      for col = 0, w - 1 do
+        local bits = 0
+        for i = 0, 5 do if inside(col * 2 + i % 2, row * 3 + math.floor(i / 2)) then bits = bits + 2 ^ i end end
+        if bits >= 32 then put(col + 1, top + row, string.char(128 + 63 - bits), colors.black, color)
+        elseif bits > 0 then put(col + 1, top + row, string.char(128 + bits), color) end
       end
     end
+  end
+  local function drawAim(p)
+    put(1, 1, p.name, p.old > 60 and colors.red or colors.lime)
+    if p.old > 60 then put(#p.name + 2, 1, ("silent %dmin"):format(p.old / 60), colors.red) end
+    put(1, h, "Backspace: list", colors.lightGray)
+    if not me then mid(8, "No GPS signal here", colors.red); mid(10, ("%d %d %d"):format(p.x, p.y, p.z)); return end
+    local dx, dz = p.x + 0.5 - me[1], p.z + 0.5 - me[3]
+    local far = math.sqrt(dx * dx + dz * dz)
+    mid(h - 3, ("%d blocks"):format(far + 0.5), colors.yellow)
+    if height(p) then mid(h - 2, height(p), colors.lightBlue) end
+    if far < 2.5 then
+      mid(8, "IT IS RIGHT HERE", colors.lime)
+      if height(p) then mid(10, "Look " .. (p.y > me[2] and "up" or "down")) end
+      return
+    end
+    local bearing = atan(dx, -dz)
+    local turn = bearing - (heading or 0)
+    turn = atan(math.sin(turn), math.cos(turn)) -- between half a turn left and half a turn right
+    arrow(turn, 4, h - 8, math.abs(turn) < 0.45 and heading and colors.lime or colors.orange)
+    if not heading then mid(2, "Up is north. Walk!", colors.lightGray)
+    else
+      local side, size = turn < 0 and "left" or "right", math.abs(turn)
+      mid(2, size < 0.45 and "Straight ahead" or size < 1.2 and "Bear " .. side or size < 2.4 and "Turn " .. side or "Turn around")
+    end
+  end
+  local function draw()
+    t.setVisible(false)
+    t.setBackgroundColor(colors.black); t.clear()
+    local _, p = chosen()
+    if aim and p then drawAim(p) else drawList() end
+    t.setVisible(true)
+  end
+  local function pick(step)
+    local at = (chosen() or 1) + step
+    if list[at] then sel = key(list[at]) end
   end
   parallel.waitForAny(function()
     while true do
       draw()
-      local ev, key = os.pullEvent()
-      if ev == "key" and key == keys.down or ev == "mouse_scroll" and key > 0 then first = first + 1
-      elseif ev == "key" and key == keys.up or ev == "mouse_scroll" and key < 0 then first = first - 1 end
+      local ev, a, x, y = os.pullEvent()
+      if ev == "key" then
+        if a == keys.enter or a == keys.numPadEnter then aim = sel ~= nil
+        elseif a == keys.backspace or a == keys.left then aim = false
+        elseif not aim and a == keys.down then pick(1)
+        elseif not aim and a == keys.up then pick(-1) end
+      elseif ev == "mouse_scroll" and not aim then pick(a)
+      elseif ev == "mouse_click" then -- advanced pocket computers have a touch screen
+        if aim then aim = false
+        else
+          local fit = math.floor((h - 4) / 3)
+          local first = math.max(1, math.min((chosen() or 1) - math.floor(fit / 2), #list - fit + 1))
+          local p = y >= 4 and list[first + math.floor((y - 4) / 3)]
+          if p then sel, aim = key(p), true end
+        end
+      end
     end
   end, function()
     while true do
       local x, y, z = gps.locate(1)
-      me = x and { math.floor(x + 0.5), math.floor(y + 0.5), math.floor(z + 0.5) } or nil
-      rednet.broadcast({ ask = "where" }, PROTO)
+      me = x and { x, y, z } or nil
+      if me then
+        anchor = anchor or me
+        local dx, dz = x - anchor[1], z - anchor[3]
+        local moved = dx * dx + dz * dz
+        if moved > 1600 then anchor = me -- teleported
+        elseif moved > 1.5 then heading, anchor = atan(dx, -dz), me end
+      end
+      os.queueEvent("hive_draw")
+      sleep(0.2)
+    end
+  end, function()
+    while true do
+      rednet.broadcast({ ask = "where", build = BUILD }, PROTO)
       local stop = os.clock() + 2
       while os.clock() < stop do
         local _, m = rednet.receive(PROTO, math.max(0.05, stop - os.clock()))
         if type(m) == "table" and type(m.where) == "table" then
+          if type(m.code) == "string" and load(m.code, "=hive", "t", {}) then -- a newer version
+            local f = fs.open("hive.new", "w"); f.write(m.code); f.close()
+            fs.delete(PROGRAM); fs.move("hive.new", PROGRAM)
+            shell.run(PROGRAM, "find")
+            return
+          end
           list, heard = m.where, true
-          if me then table.sort(list, function(p, q) return (p.x - me[1]) ^ 2 + (p.z - me[3]) ^ 2 < (q.x - me[1]) ^ 2 + (q.z - me[3]) ^ 2 end) end
+          local function far(p) return me and (p.x - me[1]) ^ 2 + (p.z - me[3]) ^ 2 or 0 end
+          table.sort(list, function(p, q) local i, j = far(p), far(q); if i ~= j then return i < j end return p.name < q.name end)
           os.queueEvent("hive_draw")
         end
       end
     end
   end)
+  return
 end
 
 ---------------------------------------------------------------- GPS HOST
@@ -953,8 +1051,8 @@ if job == "base" then
         for n in pairs(b.seen or {}) do if not ores.seen[n] then ores.seen[n] = true; saveOres() end end
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.ask == "where" then -- hive find
         local list = {}
-        for _, p in pairs(book.where) do list[#list + 1] = { name = p.name, x = p.x, y = p.y, z = p.z, old = (os.epoch("utc") - p.t) / 1000 } end
-        rednet.send(a, { where = list }, PROTO)
+        for id, p in pairs(book.where) do list[#list + 1] = { id = id, name = p.name, x = p.x, y = p.y, z = p.z, old = (os.epoch("utc") - p.t) / 1000 } end
+        rednet.send(a, { where = list, code = type(b.build) == "number" and b.build < BUILD and code or nil }, PROTO)
       elseif typing and (ev == "char" or ev == "paste") then
         typing = (typing .. a):sub(1, 40); os.queueEvent("hive_draw")
       elseif typing and ev == "key" and a == keys.backspace then
