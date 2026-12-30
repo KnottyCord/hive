@@ -17,7 +17,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 35 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 36 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -680,7 +680,7 @@ if job == "base" then
     end
     local old = c.version and c.version ~= version
     if 6 + rows * gap <= h - 7 then
-      u.put(2, h - 7, old and "This turtle still runs an old version" or "WATER: " .. (c.pond or "?"), (old or c.pond ~= "endless") and colors.orange or colors.lightBlue)
+      u.put(2, h - 7, old and "This turtle still runs an old version" or "WATER: " .. (c.pond or "?"):sub(1, w - 10), (old or c.pond ~= "endless") and colors.orange or colors.lightBlue)
     end
     u.put(2, h - 6, plotAt and ("PLOT %d GROWS:"):format(plotAt) or "EVERY PLOT GROWS (tap one to change only that):", colors.orange)
     local list = {}
@@ -1475,7 +1475,7 @@ if st.job == "tank" then loadTank(); return measure() end
   face(0)
   for _, s in ipairs(extra) do turtle.select(s); turtle.drop() end
   turtle.select(1)
-  if st.job == "farm" and st.short or st.job == "ranch" and count("minecraft:" .. FOOD[st.crop]) < 64 then -- supplies may wait in either chest
+  if st.job == "farm" and (st.short ~= false or not st.pond and count("minecraft:water_bucket") < 2) or st.job == "ranch" and count("minecraft:" .. FOOD[st.crop]) < 64 then -- supplies may wait in either chest
     local function pull(suck, drop)
       for _ = 1, 15 do if not hasRoom() or not suck() then break end end
       stacks = {}
@@ -1880,20 +1880,24 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     local ok, b = turtle.inspectDown()
     local good = source(ok, b) or x == 4 and ok and b.name == "minecraft:water"
     if not good then
-      clear(); must("down") -- the hole needs a floor
-      if not turtle.detectDown() then use("minecraft:dirt", "dirt") end
+      local fills = p == 0 and x == 4 and st.pond -- flows in from both sides
       must("up")
-      if p == 0 and x == 4 and st.pond then sleep(1) -- flows in from both sides
-      else
+      local full = fills or draw() -- water first: no hole without it
+      if full then
+        must("down"); clear(); must("down") -- the hole needs a floor
+        if not turtle.detectDown() then use("minecraft:dirt", "dirt") end
         must("up")
-        local full = draw()
-        must("down")
-        if full then use("minecraft:water_bucket", "water bucket") else missing["water bucket"] = true end
-      end
-      ok, b = turtle.inspectDown()
-      good = source(ok, b) or x == 4 and ok and b.name == "minecraft:water"
+        st.leak = nil
+        if fills then sleep(1)
+        elseif find("minecraft:water_bucket") then
+          local poured, why = turtle.placeDown()
+          if not poured then st.leak = "cannot pour water: " .. tostring(why) end
+        end
+        ok, b = turtle.inspectDown()
+        good = source(ok, b) or x == 4 and ok and b.name == "minecraft:water"
+        if not good then st.leak = st.leak or "it does not stay in plot " .. p + 1; missing["help with water, " .. st.leak] = true end
+      else missing["water bucket"] = true; must("down") end
     end
-    if not good and not missing["water bucket"] then missing["help: water will not stay in plot " .. p + 1] = true end
     if x == 4 then st.wet[p] = good or nil
     else st.ends = st.ends or {}; st.ends[x] = good or nil; st.pond = st.ends[3] and st.ends[5] or nil end
     must("up"); save()
@@ -1905,7 +1909,7 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
   local function tend(x, y, p) -- x, y from 0 to 8 inside plot p
     local info = CROPS[crops[p + 1]] or { crops[p + 1], 7 }
     seed, ripe, fruit = info[1], info[2], info[3]
-    if y == 4 and (x == 4 or p == 0 and (x == 3 or x == 5)) then return well(p, x) end -- looked at every round, in case somebody took the water
+    if y == 4 and (x == 4 or p == 0 and (x == 3 or x == 5) and (st.ends and st.ends[x] or st.pond or find("minecraft:water_bucket"))) then return well(p, x) end -- looked at every round, in case somebody took the water
     local ok, b = turtle.inspectDown()
     if (x == 2 or x == 6) and (y == 2 or y == 6) then -- four torches light every block enough to grow at night
       if ok and b.name:find("torch") then return end
@@ -1939,8 +1943,15 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
   end
 
   st.wet = st.wet or {}
+  if not st.pond and farmNext == 1 then
+    for _ = 1, 60 do -- say so before the long round begins, not after it
+      local n = count("minecraft:water_bucket")
+      if n >= 2 or n == 1 and st.wet[0] or st.order == "home" or pending then break end
+      say(("! Put %d water bucket%s in me"):format(st.wet[0] and 1 or 2 - n, (st.wet[0] or n == 1) and "" or "s")); sleep(2)
+    end
+  end
   goA(1); goY(1) -- the coal chest is above the dock, so step out first
-  if not st.pond then check(200); water(0, 3); water(0, 5) end
+  if not st.pond and find("minecraft:water_bucket") then check(200); water(0, 3); water(0, 5) end
   for p = 0, st.size - 1 do if not st.wet[p] then check(200); water(p, 4) end end
   local deep, wide = 9 * rows, 9 * cols
   for a = farmNext, deep do
@@ -2237,7 +2248,7 @@ local function radio()
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
         job = st.job, box = st.box, need = hungry() or nil, home = st.home,
-        crops = st.crops, grow = st.grow, pond = st.job == "farm" and (st.pond and "endless" or count("minecraft:water_bucket") .. " of 2 buckets") or nil, cols = st.plots and st.plots[2], seeds = st.job == "farm" and (st.seeds or false) or nil,
+        crops = st.crops, grow = st.grow, pond = st.job == "farm" and (st.pond and "endless" or st.leak or count("minecraft:water_bucket") .. " of 2 buckets") or nil, cols = st.plots and st.plots[2], seeds = st.job == "farm" and (st.seeds or false) or nil,
         wood = st.job == "tree" and st.wood or nil, boss = st.base, refused = refused }, PROTO)
       local stop = os.clock() + 2
       while os.clock() < stop do
