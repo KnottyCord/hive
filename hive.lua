@@ -19,7 +19,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 41 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 42 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -138,7 +138,7 @@ if job == "find" then
       put(3, y + 1, ("%d %d %d"):format(p.x, p.y, p.z))
       if me then put(3, y + 2, way(p.x + 0.5 - me[1], p.z + 0.5 - me[3]) .. (height(p) and ", " .. height(p) or ""), colors.lightBlue) end
     end
-    put(1, h, "Up/Down, Enter: LOCATE", colors.lightGray)
+    put(1, h, "Enter: LOCATE   Q: quit", colors.lightGray)
   end
   local function arrow(turn, top, rows, color) -- pixels are 2 x 3 per character
     local pw, ph = w * 2, rows * 3
@@ -193,12 +193,13 @@ if job == "find" then
     local at = (chosen() or 1) + step
     if list[at] then sel = key(list[at]) end
   end
-  parallel.waitForAny(function()
+  local ok, err = pcall(parallel.waitForAny, function()
     while true do
       draw()
       local ev, a, x, y = os.pullEvent()
       if ev == "key" then
-        if a == keys.enter or a == keys.numPadEnter then aim = sel ~= nil
+        if a == keys.q and not aim then return
+        elseif a == keys.enter or a == keys.numPadEnter then aim = sel ~= nil
         elseif a == keys.backspace or a == keys.left then aim = false
         elseif not aim and a == keys.down then pick(1)
         elseif not aim and a == keys.up then pick(-1) end
@@ -248,6 +249,10 @@ if job == "find" then
       end
     end
   end)
+  t.setVisible(false)
+  term.setBackgroundColor(colors.black); term.setTextColor(colors.white); term.clear(); term.setCursorPos(1, 1)
+  if not ok and err ~= "Terminated" then print(err) end
+  print("Stopped. Start again with:\nhive find")
   return
 end
 
