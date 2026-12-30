@@ -12,13 +12,14 @@
 --   hive mine [width] [depth] [length] [all]  ore miner, default 16 wide, 20 blocks under the dock, 64 long
 --                        add "shift 14" to dig 14 blocks further right, so that docks can stand side by side
 --                        "all" searches every height: use it outside the Overworld
+--   hive find            pocket computer: where every turtle is, seen from where you stand
 --   hive url link         main computer: fetch new versions from this link by itself ("hive url off" stops it)
 --   hive gps x y z       GPS host computer (4 needed), its own F3 block coords
 -- The miner only touches the 1x1 column under its dock until it is [depth] blocks down.
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 39 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 40 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -96,6 +97,60 @@ local function autostart(cmd)
   f.write(("if not fs.exists(%q) and fs.exists('hive.new') then fs.move('hive.new', %q) end\n"):format(PROGRAM, PROGRAM)) -- power cut during an update
   f.write(("shell.run(%q)\n"):format("hive " .. cmd))
   f.close()
+end
+
+local function way(dx, dz) -- 120 NE
+  local name = (math.abs(dz) * 2 > math.abs(dx) and (dz > 0 and "S" or "N") or "") .. (math.abs(dx) * 2 > math.abs(dz) and (dx > 0 and "E" or "W") or "")
+  return ("%d %s"):format(math.sqrt(dx * dx + dz * dz) + 0.5, name)
+end
+
+---------------------------------------------------------------- FINDER
+if job == "find" then
+  if not openModem() then error("This needs a wireless or ender modem", 0) end
+  local list, me, first, heard = {}, nil, 1, nil
+  local function draw()
+    local w, h = term.getSize()
+    term.setBackgroundColor(colors.black); term.clear()
+    local function put(x, y, text, color) term.setCursorPos(x, y); term.setTextColor(color or colors.white); term.write(tostring(text):sub(1, w - x + 1)) end
+    put(1, 1, "WHERE ARE MY TURTLES", colors.orange)
+    put(1, 2, me and ("You: %d %d %d"):format(me[1], me[2], me[3]) or "You: no GPS here", colors.lightGray)
+    if not heard then put(1, 4, "Asking the main computer...") end
+    local fit = math.floor((h - 3) / 3)
+    first = math.max(1, math.min(first, #list - fit + 1))
+    for i = first, math.min(#list, first + fit - 1) do
+      local t, y = list[i], 4 + (i - first) * 3
+      put(1, y, t.name, t.old > 60 and colors.red or colors.lime)
+      if t.old > 60 then put(math.max(#t.name + 2, 13), y, ("silent %dmin"):format(t.old / 60), colors.red) end
+      put(2, y + 1, ("%d %d %d"):format(t.x, t.y, t.z))
+      if me then
+        local up = t.y - me[2]
+        put(2, y + 2, way(t.x - me[1], t.z - me[3]) .. (math.abs(up) > 2 and (", %d %s"):format(math.abs(up), up > 0 and "up" or "down") or ""), colors.lightBlue)
+      end
+    end
+  end
+  parallel.waitForAny(function()
+    while true do
+      draw()
+      local ev, key = os.pullEvent()
+      if ev == "key" and key == keys.down or ev == "mouse_scroll" and key > 0 then first = first + 1
+      elseif ev == "key" and key == keys.up or ev == "mouse_scroll" and key < 0 then first = first - 1 end
+    end
+  end, function()
+    while true do
+      local x, y, z = gps.locate(1)
+      me = x and { math.floor(x + 0.5), math.floor(y + 0.5), math.floor(z + 0.5) } or nil
+      rednet.broadcast({ ask = "where" }, PROTO)
+      local stop = os.clock() + 2
+      while os.clock() < stop do
+        local _, m = rednet.receive(PROTO, math.max(0.05, stop - os.clock()))
+        if type(m) == "table" and type(m.where) == "table" then
+          list, heard = m.where, true
+          if me then table.sort(list, function(p, q) return (p.x - me[1]) ^ 2 + (p.z - me[3]) ^ 2 < (q.x - me[1]) ^ 2 + (q.z - me[3]) ^ 2 end) end
+          os.queueEvent("hive_draw")
+        end
+      end
+    end
+  end)
 end
 
 ---------------------------------------------------------------- GPS HOST
@@ -255,7 +310,7 @@ if job == "base" then
     local f = fs.open("hive.stats", "r"); local t = textutils.unserialize(f.readAll()); f.close()
     if type(t) == "table" and t.life and t.by and t.last then book = t end
   end
-  book.lava = book.lava or {}
+  book.lava, book.where = book.lava or {}, book.where or {} -- where: last known place of every turtle, kept when it goes silent
   local function countLava(list) -- the same pool seen by several miners is one pool
     for _, l in ipairs(list) do
       local known
@@ -437,7 +492,7 @@ if job == "base" then
         if step(id) == 3 and lost then status = "Update: open it" end
       end
       if lost then status = ("No signal %s"):format(span(os.clock() - c.at)) end
-      if c.ores then
+      if c.ores and not lost then
         u.big(2, y, 11, pad, c.name, odd and colors.blue or colors.cyan, function() picked = id; view[u.here] = "ORES" end)
       else u.big(2, y, 11, pad, c.name, odd and colors.gray or colors.brown, function() part = "TURTLES"; view[u.here] = "STATS" end) end
       local sw = (cx or fx) - sx - 1
@@ -448,6 +503,9 @@ if job == "base" then
       end
       u.put(sx, y, status:sub(1, sw), lost and colors.lightGray or bad and colors.red or colors.white)
       if bad and not lost then u.put(sx, y + 1, rest:sub(1, sw), colors.red) -- the rest of the message
+      elseif lost and book.where[id] then
+        local p = book.where[id]
+        u.put(sx, y + 1, ("at %d %d %d"):format(p.x, p.y, p.z):sub(1, sw), colors.orange)
       elseif not cx and c.job ~= "tank" and c.box and c.box >= 0.8 then u.put(sx, y + 1, ("Chest %d%% full"):format(c.box * 100), colors.orange)
       elseif t.done then
         local note = ("%d%%"):format(t.done * 100)
@@ -599,9 +657,7 @@ if job == "base" then
         local l, y = pools[i].l, 8 + i
         u.put(2, y, ("%-6d %-5d %d"):format(l.x, l.y, l.z)); u.put(22, y, short(l.n), colors.orange)
         if here then
-          local ew, ns = l.x - here[1], l.z - here[3]
-          local way = (math.abs(ns) * 2 > math.abs(ew) and (ns > 0 and "S" or "N") or "") .. (math.abs(ew) * 2 > math.abs(ns) and (ew > 0 and "E" or "W") or "")
-          u.put(29, y, ("%d %s"):format(pools[i].far, way), colors.lightBlue)
+          u.put(29, y, way(l.x - here[1], l.z - here[3]), colors.lightBlue)
         end
         u.big(w - 6, y, 6, 0, "x", i % 2 == 1 and colors.red or colors.brown, function() l.gone = true end)
       end
@@ -625,12 +681,21 @@ if job == "base" then
         if pages > 1 then u.big(w - 14, h, 14, 0, ("PAGE %d/%d >"):format(at + 1, pages), colors.blue, function() stockPage = at + 1 end) end
       end
     elseif part == "TURTLES" then
-      u.put(2, 8, "TURTLE", colors.orange); u.put(18, 8, "ITEMS", colors.orange); u.put(bx, 8, "SHARE", colors.orange); u.put(w - 8, 8, "WORKING", colors.orange)
-      for i, id in ipairs(sorted()) do
-        local y, k, t = 8 + i, book.by[id] or 0, track[id]
-        u.put(2, y, crew[id].name:sub(1, 15)); u.put(18, y, short(k), colors.yellow)
-        u.bar(bx, y, bw, k / math.max(1, total), i % 2 == 1 and colors.green or colors.cyan, ("%.1f%%"):format(100 * k / math.max(1, total)))
-        if t and t.time > 0 then u.put(w - 8, y, ("%d%%"):format(100 * t.busy / t.time), t.busy / t.time > 0.5 and colors.lime or colors.orange) end
+      u.put(2, 8, "TURTLE", colors.orange); u.put(14, 8, "X Y Z", colors.orange); u.put(31, 8, here and "FROM ME" or "", colors.orange)
+      u.put(40, 8, "ITEMS", colors.orange); u.put(47, 8, "BUSY", colors.orange)
+      local ids = {}
+      for id in pairs(book.where) do ids[#ids + 1] = id end
+      for id in pairs(crew) do if not book.where[id] then ids[#ids + 1] = id end end
+      table.sort(ids)
+      for i, id in ipairs(ids) do
+        local y, c, p, t = 8 + i, crew[id], book.where[id], track[id]
+        local quiet = not c or os.clock() - c.at > 60
+        u.put(2, y, (c and c.name or p.name):sub(1, 11), quiet and colors.red or colors.white)
+        u.put(14, y, p and ("%d %d %d"):format(p.x, p.y, p.z) or "unknown", p and colors.white or colors.lightGray)
+        if p and here then u.put(31, y, way(p.x - here[1], p.z - here[3]), colors.lightBlue) end
+        u.put(40, y, short(book.by[id] or 0), colors.yellow)
+        if quiet then u.put(47, y, p and span((os.epoch("utc") - p.t) / 1000) or "gone", colors.red)
+        elseif t and t.time > 0 then u.put(47, y, ("%d%%"):format(100 * t.busy / t.time), t.busy / t.time > 0.5 and colors.lime or colors.orange) end
       end
     else -- items per five minutes
       local slots, peak = {}, 0
@@ -861,6 +926,7 @@ if job == "base" then
         follow(a, b)
         if b.got then count(a, b.got) end
         if b.lava then countLava(b.lava) end
+        if b.pos and not twins[a] then book.where[a] = { name = b.name, x = b.pos.x, y = b.pos.y, z = b.pos.z, t = os.epoch("utc") } end
         if want[a] == b.order then want[a] = nil end
         if want[a] then rednet.send(a, { order = want[a] }, PROTO) end
         if b.ores and b.ores ~= oresOf(a) then rednet.send(a, { ores = oresOf(a) }, PROTO) end
@@ -885,6 +951,10 @@ if job == "base" then
         if b.state:sub(1, 1) == "!" then alert(a .. b.state, b.name .. ": " .. b.state:sub(3)) end
         for _, f in ipairs(b.finds or {}) do alert(f, f) end
         for n in pairs(b.seen or {}) do if not ores.seen[n] then ores.seen[n] = true; saveOres() end end
+      elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.ask == "where" then -- hive find
+        local list = {}
+        for _, p in pairs(book.where) do list[#list + 1] = { name = p.name, x = p.x, y = p.y, z = p.z, old = (os.epoch("utc") - p.t) / 1000 } end
+        rednet.send(a, { where = list }, PROTO)
       elseif typing and (ev == "char" or ev == "paste") then
         typing = (typing .. a):sub(1, 40); os.queueEvent("hive_draw")
       elseif typing and ev == "key" and a == keys.backspace then
@@ -2325,12 +2395,22 @@ local function install() -- only ever called on the dock, where a restart is alw
 end
 
 local function radio()
+  local turns = 0
   while true do
     if rednet.isOpen() then
+      local pos
+      if st.home and not state:find("^! Lost") and not state:find("^! No GPS") then
+        local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
+        pos = { x = st.home.x + st.a * f[1] + st.b * s[1], y = st.home.y + st.y, z = st.home.z + st.a * f[2] + st.b * s[2] }
+      elseif turns % 5 == 0 then -- not sure of ourselves: ask the GPS, now and then
+        local x, y, z = gps.locate(1)
+        if x then pos = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5) } end
+      end
+      turns = turns + 1
       local f = fuel()
       if state:find("^Docked") or state:find("%d/%d+$") then measure() end
       local where = st.y0 and (state:find("^Tunnel") or state:find("^Lava")) and (" Y" .. st.y0 + st.y) or ""
-      rednet.broadcast({ run = RUN, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
+      rednet.broadcast({ run = RUN, pos = pos, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
         job = st.job, box = st.box, need = hungry() or nil, home = st.home,
