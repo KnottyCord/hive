@@ -18,7 +18,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 38 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 39 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -2004,16 +2004,38 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     plant()
   end
 
-  st.wet = st.wet or {}
+  st.wet, st.ends = st.wet or {}, st.ends or {}
+  -- Water belongs at both ends of the pond. Older versions poured it in the middle of the plots: that can be moved.
+  local function poured() local n = 0; for p = 0, st.size - 1 do if st.wet[p] then n = n + 1 end end return n end
+  local function lacking() -- buckets still needed from a person
+    local ends = (st.ends[3] and 1 or 0) + (st.ends[5] and 1 or 0)
+    return 2 - ends - count("minecraft:water_bucket") - (count("minecraft:bucket") > 0 and poured() or 0)
+  end
+  local function salvage() -- scoop the middle of a plot, plot 1 last
+    if find("minecraft:water_bucket") then return true end
+    for p = st.size - 1, 0, -1 do
+      if st.wet[p] and find("minecraft:bucket") then
+        goY(1); goA(9 * math.floor(p / cols) + 6); goB(9 * (p % cols) + 4); must("down")
+        if source(turtle.inspectDown()) and find("minecraft:bucket") then turtle.placeDown() end
+        st.wet[p] = nil
+        must("up"); save()
+        if find("minecraft:water_bucket") then return true end
+      end
+    end
+    return false
+  end
   if not st.pond and farmNext == 1 then
     for _ = 1, 60 do -- say so before the long round begins, not after it
-      local n = count("minecraft:water_bucket")
-      if n >= 2 or n == 1 and st.wet[0] or st.order == "home" or pending then break end
-      say(("! Put %d water bucket%s in me"):format(st.wet[0] and 1 or 2 - n, (st.wet[0] or n == 1) and "" or "s")); sleep(2)
+      local n = lacking()
+      if n <= 0 or st.order == "home" or pending then break end
+      say(("! Put %d water bucket%s in me"):format(n, n == 1 and "" or "s")); sleep(2)
     end
   end
   goA(1); goY(1) -- the coal chest is above the dock, so step out first
-  if not st.pond and find("minecraft:water_bucket") then check(200); water(0, 3); water(0, 5) end
+  if not st.pond and lacking() <= 0 then
+    check(200)
+    for _, x in ipairs({ 3, 5 }) do if not st.ends[x] and salvage() then water(0, x) end end
+  end
   for p = 0, st.size - 1 do if not st.wet[p] then check(200); water(p, 4) end end
   local deep, wide = 9 * rows, 9 * cols
   for a = farmNext, deep do
