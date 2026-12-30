@@ -17,7 +17,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 31 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 32 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -1335,26 +1335,41 @@ local function waitForChest() -- facing it
 end
 -- The tanker: takes fuel out of the chest behind it, or lava out of a tank or cauldron in front of it
 local BUCKET, LAVA = "minecraft:bucket", "minecraft:lava_bucket"
-local function scoop() -- fill one bucket; returns whether there is a tank, and what is wrong with it
-  local ok, b = turtle.inspect()
-  local tank = peripheral.hasType("front", "fluid_storage")
-  if not (ok and (tank or b.name:find("cauldron"))) then return false end
-  local ready = b.name == "minecraft:lava_cauldron"
-  if tank then
+local foul -- block that gave us another fluid
+local function inTank() -- fluid and amount in the block ahead, nil when it does not say; every mod has its own way
+  if peripheral.hasType("front", "fluid_storage") then
     local list = peripheral.call("front", "tanks")
     for _, t in pairs(type(list) == "table" and list or {}) do
-      if t.name == "minecraft:lava" then ready = ready or t.amount >= 1000
-      elseif t.name and t.name ~= "minecraft:empty" and (t.amount or 0) > 0 then return true, "The tank has " .. t.name:gsub("^.*:", ""):gsub("_", " ") .. " in it, not lava" end
+      if t.name and t.name ~= "minecraft:empty" and (t.amount or 0) > 0 then return t.name, t.amount end
     end
+    return "nothing", 0
   end
-  local had = count(LAVA)
-  if not ready or had >= 12 or count(BUCKET) == 0 or not hasRoom() then return true end
+  local ok, t = pcall(peripheral.call, "front", "getStored") -- Mekanism
+  if ok and type(t) == "table" and t.name then
+    if t.name == "minecraft:empty" or (t.amount or 0) == 0 then return "nothing", 0 end
+    return t.name, t.amount
+  end
+end
+local function scoop() -- fill one bucket; returns whether there is a tank, and what is wrong with it
+  local ok, b = turtle.inspect()
+  if not ok or peripheral.hasType("front", "inventory") and not peripheral.hasType("front", "fluid_storage") then return false end
+  local fluid, amount = inTank()
+  local tank = fluid ~= nil or st.pot == b.name or b.name:find("cauldron") ~= nil or b.name:find("tank") ~= nil
+  if fluid and fluid ~= "minecraft:lava" and amount > 0 then return true, "The tank has " .. fluid:gsub("^.*:", ""):gsub("_", " ") .. " in it, not lava" end
+  if foul == b.name then return true, "The tank does not have lava in it" end
+  local had, empty = count(LAVA), count(BUCKET)
+  if had >= 12 or empty == 0 or not hasRoom() or fluid and amount < 1000 then return tank end
   for s = 1, 16 do
     local i = turtle.getItemDetail(s)
     if i and i.name == BUCKET then turtle.select(s); turtle.place(); break end
   end
-  if count(LAVA) == had then return true, "Cannot take lava from this block, use a Mekanism tank" end
-  return true
+  if count(LAVA) > had then
+    if st.pot ~= b.name then st.pot = b.name; save() end
+    return true
+  end
+  if count(BUCKET) < empty then foul = b.name; return true, "The tank does not have lava in it" end
+  if fluid then return true, "Cannot take lava from this block, use a Mekanism tank" end
+  return tank
 end
 local function loadTank()
   face(0)
