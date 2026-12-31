@@ -60,4 +60,31 @@ assert w.fluid<50000 and w.T.fuel>2000 and w.last.linked and not w.last.need, 'f
 w=world([],net={'minecraft:lava_bucket':20}); w.T.fuel=20; w.mail=lua.eval('{{storage=false,order="go"}}')
 go(w,['ranch','sheep','4'],100)
 assert w.last.need and w.net['minecraft:lava_bucket']==20, 'switched off: leaves the storage alone and asks for the tanker'
+
+# Miners: a bridge under the dock, the way down is one block further
+def mine(**k): w=world([('bucket',1)],net={'minecraft:lava_bucket':20},**k); w.label='m'; return w
+def home(w,secs=3000):
+    w.mail=lua.eval('{{order="home"}}'); go(w,['resume'],secs,lua.eval('function() return false end'))
+    return (w.T.a,w.T.b,w.T.y,w.T.h)==(0,0,0,0)
+RS=lua.eval('{name="advancedperipherals:rs_bridge",fixed=true}')
+w=mine()
+go(w,['mine','8','20','40','all'],600)
+assert w.blocks['1,0,-1']==False and w.blocks['0,0,-2'] is None and w.T.y<-15, 'digs down in front of the dock'
+assert home(w) and w.net['minecraft:iron_ore'] and w.last.linked, 'comes home and unloads into the storage'
+
+for gps in ('gps=true','gps=nil'):
+    w=mine(bridge='nil',extra=gps)
+    go(w,['mine','8','20','40','all'],3000,lua.eval("""function(w, bridge, cable) return function()
+      if w.clock > 600 and not w.bridge and w.T.y < -10 then
+        w.straight = w.blocks["0,0,-1"] == false
+        w.blocks["0,0,-1"], w.blocks["0,0,-2"], w.bridge, w.mail = bridge, cable, {0,0,-1}, {{order="home"}}
+      end end end""")(w,RS,lua.eval('{name="refinedstorage:cable",fixed=true}')))
+    assert w.straight and (w.T.a,w.T.b,w.T.y)==(0,0,0) and w.last.linked, 'no bridge: straight down; then a bridge and cable put in its shaft while it was down there'
+
+for gps in ('gps=true','gps=nil'):
+    for seed in range(12):
+        random.seed(seed); w=mine(extra=gps)
+        go(w,['mine','8','20','40','all'],random.randint(3,400))
+        for _ in range(12 if gps=='gps=true' else 1): go(w,['resume'],random.randint(3,200)) # without GPS, a second cut while it is looking for its dock can lose it
+        assert home(w,6000), ('power cuts',gps,seed,w.T.a,w.T.b,w.T.y,w.last.state)
 print('ok')
