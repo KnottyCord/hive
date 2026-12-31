@@ -1,5 +1,5 @@
 # Plays hive.lua in a small simulated world: pip install lupa; python3 test/test_hive.py
-import json,os,random
+import json,os,random,re
 from lupa import lua52
 H=os.path.dirname(os.path.abspath(__file__))+'/'
 code=open(H+'../hive.lua').read()
@@ -234,7 +234,54 @@ r=pick(w,['resume'],['>SETTINGS','enter','>Plots to the right','right','>SAVE','
 go(w,['setup'],30); st=lua.execute('return '+w.files['hive.state'])
 assert st.size==6 and st.crops=='wheat melon wheat wheat wheat wheat' and st.pond==old.pond and st.base==old.base and st.order=='go'
 r=pick(w,['resume'],['>STOP','enter'],400); assert lua.execute('return '+w.files['hive.state']).order=='home' and 'START WORKING' in scr(w) and 'On my dock' in scr(w); shot(w,'home')
-keys(w,['resume'],['down','down','enter'],5); shot(w,'problems'); assert 'PROBLEMS' in scr(w)
+keys(w,['resume'],['down','down','down','enter'],5); shot(w,'problems'); assert 'NEWEST FIRST' in scr(w)
+
+# COPY TO OTHER TURTLES: pick from a list, repeat until each one answers; each keeps its name, place and shift
+def near(i,job,name,extra=''): return '{from=%d,state="Docked",job="%s",kind="%s",name="%s"%s}'%(i,'mine' if job=='scout' else job,job,name,extra)
+CREW='{%s}'%','.join([near(5,'mine','Miner-5'),near(6,'none','Turtle-6'),near(8,'farm','Farm-8'),near(9,'mine','Other-9',',boss=99'),near(3,'scout','Scout-3'),near(4,'mine','Miner-4')])
+def sender():
+    w=world([('bucket',1)],net={'minecraft:lava_bucket':20}); w.label='Miner-7'
+    w.mail=lua.eval('{{ores="tin@20@110 quartz"}}'); go(w,['mine','9','30','50','shift','14','all'],15); return w
+class Hear: # the crew is heard again and again, whichever page is open; the ones in answers reply to the copy
+    def __init__(s,w,answers={}): s.w,s.a,s.n=w,answers,0
+    def __call__(s,_):
+        for m in (list(s.w.sent.values())[s.n:] if s.w.sent else []):
+            s.n+=1
+            if m[2].copy and m[1] in s.a: s.w.mail=lua.eval('{{from=%d,copied=%d,answer="%s"}}'%(m[1],m[2].n,s.a[m[1]]))
+        return False
+def copying(path,secs,answers={}):
+    w=sender(); real=go
+    def heard(w,args,secs,stop=None): w.mail=lua.eval(CREW); w.sent=None; return real(w,args,secs,Hear(w,answers))
+    globals()['go']=heard
+    try: pick(w,['resume'],[('timer',0)]*24+path,secs)
+    finally: globals()['go']=real
+    return w
+w=copying(['>COPY','enter'],5); s=scr(w); shot(w,'copy')
+assert all(x in s for x in ('Miner-4','Miner-5','Turtle-6','no job yet','>[ ] ALL OF THEM','SEND TO 0')) and not any(x in s for x in ('Farm-8','Other-9','Scout-3')),s
+w=copying(['>COPY','enter','>Miner-5','enter','>Turtle-6','enter','>SEND TO 2 TURTLES','enter'],40,{5:'done'}); s=scr(w); shot(w,'copied')
+c=[m for m in w.sent.values() if m[2].copy]; assert {m[1] for m in c}=={5,6} and sum(m[1]==5 for m in c)<3<sum(m[1]==6 for m in c),[m[1] for m in c]
+assert re.search('Miner-5 +done',s) and re.search('Turtle-6 +no answer',s),s
+w=copying(['>COPY','enter','>ALL OF','enter','>SEND TO 3','enter'],5); assert {m[1] for m in w.sent.values() if m[2].copy}=={4,5,6}
+COPY=[m[2] for m in w.sent.values() if m[2].copy][0]; ANSWERS=lambda w:[m[2].answer for m in w.sent.values() if m[2].copied==COPY.n]
+state=lambda w:lua.execute('return '+w.files['hive.state'])
+def receive(w,secs=400,wait=1): # twice, once it knows where it is
+    w.mail=lua.eval('{}'); w.sent=None; at=[w.clock+wait]
+    def send(_):
+        if at and w.clock>at[0]: at.pop(); w.mail=lua.table_from([COPY,COPY])
+        return False
+    return go(w,['resume'],secs,send)
+w=blank(); w.label='Turtle-6'; go(w,[],3); assert receive(w)=='reboot' and ANSWERS(w)[0]=='done'; w.mail=lua.eval('{}'); go(w,['setup'],100); st=state(w)
+assert (st.job,st.size,st.depth,st.length,st.shift,st.all,st.ores,st.order,w.label)==('mine',9,30,50,0,True,'tin@20@110 quartz','home','Miner-7') and w.T.y==0, 'a new turtle gets the job and waits on its dock'
+w=mine(); w.label='Digger'; go(w,['mine','16','20','64','shift','28'],600); was=state(w); assert receive(w,900,120)=='reboot' and ANSWERS(w)==['done','done'] and (w.T.a,w.T.b,w.T.y)==(0,0,0)
+go(w,['setup'],400); st=state(w)
+assert (st.size,st.depth,st.shift,st.all,st.ores,st.order,w.label)==(9,30,28,True,'tin@20@110 quartz','go','Digger') and w.T.y<-10 and w.last.edit['set'].ores==st.ores, 'one at work comes home for it and goes on, with its own name and shift'
+w.mail=lua.eval('{{took=%d}}'%w.last.edit.n); go(w,['resume'],20); w.files['hive.state']=w.files['hive.state'].replace('tin@20@110 quartz','iron'); assert receive(w,200,120)=='time' and state(w).ores=='tin@20@110 quartz' and w.last.edit, 'only the ores differ: no need to come home'
+w=blank(); go(w,['farm','wheat','1'],100); assert receive(w,40,20)=='time' and ANSWERS(w)[0]=='has another job' and state(w).job=='farm'
+w=mine(extra='gps=nil'); go(w,['mine','8','20','40','all'],500); replace(w,(30,9,0,1)); assert receive(w,40,20)=='time' and ANSWERS(w)[0]=='busy, try later' and state(w).size==8, 'lost: it must not forget where it was'
+w=mine(); w.mail=lua.eval('{}'); go(w,['mine','16'],15); w.files['hive.state']=w.files['hive.state'].replace('{','{ base = 5,',1); COPY.boss=99; assert receive(w,40,20)=='time' and ANSWERS(w)[0]=='has another boss' and state(w).size==16
+# nether quartz by its full name
+w=sender(); s=pick(w,['resume'],['>SETTINGS','enter','>Ores','enter']+["'"+c for c in 'nether q']) and scr(w); assert '[x] nether quartz' in s,s
+w=sender(); s=pick(w,['resume'],['>SETTINGS','enter','>Ores','enter']+["'"+c for c in 'nether quartz']) and scr(w); assert '[x] nether quartz' in s and 'Add' not in s,s
 
 # every job starts from its screen
 for word,more,check in [('MINER',['enter',"'t","'i","'n",'enter','backspace'],lambda s:s.job=='mine' and s.ores.endswith(' tin@20@110')),('LUMBER',["'1","'2"],lambda s:s.job=='tree' and s.size==12),
@@ -413,8 +460,8 @@ assert shown(crowd([W(1)]*2,wall=(51,19),secs=12))==R(3,6) and shown(crowd([T(30
 assert shown(crowd([W(1)]*2,wall=(51,19),secs=74))==R(5,8)
 w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(5,14)
 
-# the control room installs this version by itself, once: from 48 (49 never started in the game) 50, 52, 53 and 54
-for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb']:
+# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 56
+for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6']:
     was=subprocess.run(['git','-C',H,'show',old+':hive.lua'],capture_output=True,text=True).stdout
     if not was: continue
     w=blank(); w.wide=51; w.code=was; w.web=code; w.files=lua.eval('{["hive.url"]="http://x",["hive.lua"]="x"}')
