@@ -37,15 +37,17 @@
 --   hive gps x y z       on a turtle, in a world without GPS: it builds one high above its dock, then goes back to its old job.
 --                        x y z is its dock (F3). It takes 4 computers, 4 wireless or ender modems, a disk drive and a floppy disk,
 --                        or makes them from the storage. The chunk of the dock has to stay loaded
---   hive find            pocket computer: where every turtle is, with an arrow that leads you there
+--   hive find            pocket computer (just "hive" does it too): what every turtle is doing, who needs help, the rare ore and
+--                        the way to the main computer, an arrow that leads you there, and buttons to call a turtle home or
+--                        send it to work. Open it once within 16 blocks of the main computer: only then may it give orders
 --   hive url link         main computer: fetch new versions from this link by itself ("hive url off" stops it)
 --   hive gps x y z       on a computer: a GPS host (4 needed), its own F3 block coords
 -- Its tunnels are two blocks high, so that a person can walk through them.
 -- The miner only touches the 1x1 column under its dock (in front of it, with a bridge under the dock) until it is [depth] blocks down.
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
-local job = args[1]
-local BUILD = 59 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local job = args[1] or pocket and "find"
+local BUILD = 62 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -220,35 +222,133 @@ if job == "find" then
   local real = term.current()
   local w, h = real.getSize()
   local t = window.create(real, 1, 1, w, h, false) -- drawn hidden, so it does not flicker
-  local list, me, heard, sel, aim = {}, nil, nil, nil, false -- sel: chosen turtle; aim: show the arrow to it
+  local all, me, heard, boss, trusted = {}, nil, nil, nil, false -- everything the main computer knows, our place, when it last answered, its ID, does it take our orders
+  local tab, page, sel, focus, note = "TURTLES", "list", nil, 1, nil -- page: list, one or guide; sel: the one chosen by hand, else it is the first; focus: the button that Enter presses
+  local since, world, hits = os.clock(), {}, {} -- since: when we started; senders heard with a distance are in our dimension; buttons of this page: x1, x2, y1, y2, action
   local anchor, heading -- where we last measured our walking direction, and that direction (0 = north, clockwise)
   local atan = math.atan2 or math.atan
   local function put(x, y, text, color, bg)
     t.setCursorPos(x, y); t.setTextColor(color or colors.white); t.setBackgroundColor(bg or colors.black); t.write(tostring(text):sub(1, w - x + 1))
   end
   local function mid(y, text, color) put(math.max(1, math.floor((w - #text) / 2) + 1), y, text, color) end
+  local function button(x, y, bw, bh, text, bg, fn, fg)
+    for i = 0, bh - 1 do put(x, y + i, (" "):rep(bw), fg, bg) end
+    put(x + math.floor((bw - #text) / 2), y + math.floor((bh - 1) / 2), text, fg, bg)
+    hits[#hits + 1] = { x, x + bw - 1, y, y + bh - 1, fn }
+  end
+  local function wrap(y, rows, text, color)
+    for i = 1, rows do
+      local cut = #text > w and (text:sub(1, w + 1):match("^.*() ") or w + 1) or #text + 1
+      put(1, y + i - 1, text:sub(1, cut - 1), color); text = text:sub(cut):gsub("^ ", "")
+    end
+  end
   local function key(p) return p.id or p.name end
-  local function chosen() for i, p in ipairs(list) do if key(p) == sel then return i, p end end end
   local function height(p) -- up or down from our feet
     local up = p.y - math.floor(me[2] - 1.5)
     return math.abs(up) > 2 and ("%d %s"):format(math.abs(up), up > 0 and "up" or "down") or nil
   end
+  local function silent(p) return p.old > math.max(60, p.quiet or 0) end
+  local function trouble(p) -- why it needs a person
+    if p.rare or p.spot then return end
+    if silent(p) then return "Silent for " .. (p.old < 5400 and ("%d min"):format(p.old / 60) or ("%d hours"):format(p.old / 3600 + 0.5)) end
+    if p.state and p.state:sub(1, 1) == "!" then return p.state:sub(3) end
+    if p.job ~= "tank" and p.box and p.box >= 0.8 then return ("Storage chest %d%% full"):format(p.box * 100) end
+  end
+  local function elsewhere(p) -- in another dimension than we are
+    if world[p.id] ~= nil then return not world[p.id] end
+    return (p.away or false) ~= (world[boss] == false) -- ponytail: two different other dimensions look the same until we hear the turtle itself
+  end
+  local function shown(name) -- what is on a tab: the nearest first
+    local out, far = {}, {}
+    for _, p in ipairs(all) do
+      local place = p.rare or p.spot
+      if name == "PLACES" and place or name == "TURTLES" and not place or name == "HELP" and trouble(p) then
+        out[#out + 1] = p
+        far[p] = p.spot and -1 or (not p.x or elsewhere(p)) and math.huge or me and (p.x - me[1]) ^ 2 + (p.z - me[3]) ^ 2 or 0
+      end
+    end
+    table.sort(out, function(p, q) if far[p] ~= far[q] then return far[p] < far[q] end return p.name < q.name end)
+    return out
+  end
+  local function chosen(list) for i, p in ipairs(list or all) do if key(p) == sel then return i, p end end end
+  local function tell(message) if boss then rednet.send(boss, message, PROTO) else rednet.broadcast(message, PROTO) end end
+  local function show(name) page, focus, note = name, 1, nil end
+  local function pick(step)
+    local list = shown(tab)
+    local p = list[math.max(1, math.min(#list, (chosen(list) or 1) + step))]
+    sel = p and key(p)
+  end
+  local function away() -- the main computer is out of reach: what we show is old
+    return os.clock() - (heard or since) > 10
+  end
   local function drawList()
-    put(1, 1, "WHERE ARE MY TURTLES", colors.orange)
-    put(1, 2, me and ("You: %d %d %d"):format(math.floor(me[1]), math.floor(me[2] - 1.5), math.floor(me[3])) or "You: no GPS here", colors.lightGray)
-    if not heard then put(1, 4, "Asking the main computer...") end
+    local help = #shown("HELP")
+    for i, name in ipairs({ "TURTLES", "HELP", "PLACES" }) do
+      local x, on = (i - 1) * 9 + 1, name == tab
+      local color = on and colors.white or name == "HELP" and help > 0 and colors.red or colors.gray
+      button(x, 1, 8, 1, name == "HELP" and help > 0 and "HELP " .. help or name, color, function() tab, sel = name, nil end, on and colors.black or colors.white)
+      put(x, 2, ("\143"):rep(8), color); hits[#hits][4] = 2
+    end
+    local list = shown(tab)
+    if not list[1] then
+      if not heard then wrap(5, 4, away() and "The main computer does not answer. Is it running, and its chunk loaded?" or "Asking the main computer...", away() and colors.red or colors.white)
+      else wrap(5, 3, tab == "HELP" and "Nobody needs help" or tab == "PLACES" and "Nothing yet. The rare ore that a scout finds is listed here" or "No turtles yet", colors.lime) end
+    end
     local fit = math.floor((h - 4) / 3)
-    local at = chosen() or 1
-    if list[at] then sel = key(list[at]) end
+    local at = chosen(list) or 1
     local first = math.max(1, math.min(at - math.floor(fit / 2), #list - fit + 1))
     for i = first, math.min(#list, first + fit - 1) do
       local p, y = list[i], 4 + (i - first) * 3
-      put(1, y, (i == at and ">" or " ") .. p.name, p.old > 60 and colors.red or colors.lime)
-      if p.old > 60 then put(math.max(#p.name + 3, 13), y, ("silent %dmin"):format(p.old / 60), colors.red) end
-      put(3, y + 1, ("%d %d %d"):format(p.x, p.y, p.z) .. (p.away and " other dim" or ""))
-      if me then put(3, y + 2, way(p.x + 0.5 - me[1], p.z + 0.5 - me[3]) .. (height(p) and ", " .. height(p) or ""), colors.lightBlue) end
+      local why, bg = trouble(p), i == at and colors.gray or colors.black
+      local where = not p.x and "" or elsewhere(p) and "other dim" or me and way(p.x + 0.5 - me[1], p.z + 0.5 - me[3]) or ""
+      put(1, y, (" "):rep(w), nil, bg); put(1, y + 1, (" "):rep(w), nil, bg)
+      put(1, y, (i == at and ">" or " ") .. p.name:sub(1, w - 2 - #where), why and colors.red or p.rare and colors.yellow or colors.lime, bg)
+      put(w - #where + 1, y, where, colors.lightBlue, bg)
+      put(2, y + 1, why or p.state or p.x and ("%d %d %d"):format(p.x, p.y, p.z) or "", why and colors.orange or colors.white, bg)
+      hits[#hits + 1] = { 1, w, y, y + 1, function() sel = key(p); show("one") end }
     end
-    put(1, h, "Enter: LOCATE   Q: quit", colors.lightGray)
+    mid(h - 1, #list > fit and ("%d-%d/%d Q:quit"):format(first, first + fit - 1, #list) or "Q:quit", colors.lightGray)
+    if heard and away() then mid(h, "No main PC", colors.red)
+    elseif me then mid(h, ("%d %d %d"):format(math.floor(me[1]), math.floor(me[2] - 1.5), math.floor(me[3])), colors.lightGray)
+    else mid(h, "No GPS here", colors.orange) end
+    if #list > fit then
+      button(1, h - 1, 5, 2, "\30", first > 1 and colors.blue or colors.gray, function() sel = key(list[math.max(1, first - math.ceil(fit / 2))]) end)
+      button(w - 4, h - 1, 5, 2, "\31", first + fit <= #list and colors.blue or colors.gray, function() sel = key(list[math.min(#list, first + fit + math.floor(fit / 2))]) end)
+    end
+  end
+  local function drawOne(p) -- everything about one turtle, and what we can do with it
+    local why = trouble(p)
+    button(1, 1, 8, 1, "< BACK", colors.gray, function() show("list") end); put(1, 2, ("\143"):rep(8), colors.gray); hits[1][4] = 2
+    put(10, 1, p.name, why and colors.red or p.rare and colors.yellow or colors.lime)
+    if p.rare then wrap(4, 3, "Only you can mine this, with a netherite pickaxe", colors.white)
+    elseif p.spot then put(1, 4, "The way home")
+    else wrap(4, 4, why or p.state or "", why and colors.red or colors.white) end
+    if p.fuel and not silent(p) then
+      put(1, 8, "Fuel " .. p.fuel, p.fuel < 400 and colors.red or colors.lightGray)
+      if p.box then put(14, 8, ("Chest %d%%"):format(p.box * 100), p.box >= 0.8 and colors.red or colors.lightGray) end
+    end
+    if p.x then
+      put(1, 9, ("At %d %d %d"):format(p.x, p.y, p.z) .. (p.about and " or so" or ""), colors.lightGray)
+      put(1, 10, elsewhere(p) and "In another dimension" or me and way(p.x + 0.5 - me[1], p.z + 0.5 - me[3]) .. (height(p) and ", " .. height(p) or "") or "No GPS signal here", colors.lightBlue)
+    else put(1, 9, "It does not know its place", colors.orange) end
+    local acts = {}
+    if p.x then acts[1] = { "GUIDE ME THERE", colors.blue, function() show("guide") end } end
+    local function command(message, done) return function()
+      if not trusted then note = "Come within 16 blocks of the main computer once, first"; return end
+      tell(message); note = done
+      return true
+    end end
+    if p.rare then acts[#acts + 1] = { "I MINED IT", colors.green, function() -- off the list, here and on the wall
+      tell({ ask = "mined", id = p.id }); table.remove(all, (chosen())); sel = nil; show("list")
+    end }
+    elseif silent(p) and not p.spot then acts[#acts + 1] = { "TAKE OFF THE LIST", colors.red, function()
+      if command({ ask = "forget", id = p.id })() then table.remove(all, (chosen())); sel = nil; show("list") end
+    end }
+    elseif p.order == "home" then acts[#acts + 1] = { "SEND IT TO WORK", trusted and colors.green or colors.gray, command({ ask = "order", id = p.id, order = "go" }, "Told it to go to work") }
+    elseif p.order == "go" then acts[#acts + 1] = { "CALL IT HOME", trusted and colors.red or colors.gray, command({ ask = "order", id = p.id, order = "home" }, "Told it to come home") } end
+    focus = math.max(1, math.min(focus, #acts))
+    for i, b in ipairs(acts) do button(2, 8 + 4 * i, w - 2, 3, i == focus and "> " .. b[1] .. " <" or b[1], b[2], b[3]) end
+    wrap(h - 1, 2, note or away() and "The main computer does not answer" or "", (note or ""):find("^Told") and colors.lime or colors.orange)
   end
   local function arrow(turn, top, rows, color) -- pixels are 2 x 3 per character
     local pw, ph = w * 2, rows * 3
@@ -268,15 +368,16 @@ if job == "find" then
       end
     end
   end
-  local function drawAim(p)
-    put(1, 1, p.name, p.old > 60 and colors.red or colors.lime)
-    if p.old > 60 then put(#p.name + 2, 1, ("silent %dmin"):format(p.old / 60), colors.red) end
-    put(1, h, p.rare and "Backspace: list  D: mined" or "Backspace: list", colors.lightGray)
-    if not me then mid(8, "No GPS signal here", colors.red); mid(10, ("%d %d %d"):format(p.x, p.y, p.z)); return end
+  local function drawGuide(p)
+    button(1, 1, 8, 1, "< BACK", colors.gray, function() show("one") end); put(1, 2, ("\143"):rep(8), colors.gray); hits[1][4] = 2
+    put(10, 1, p.name, trouble(p) and colors.red or p.rare and colors.yellow or colors.lime)
+    if not me or elsewhere(p) then
+      wrap(8, 2, me and "It is in another dimension" or "No GPS signal here", colors.red); mid(11, ("%d %d %d"):format(p.x, p.y, p.z)); return
+    end
     local dx, dz = p.x + 0.5 - me[1], p.z + 0.5 - me[3]
     local far = math.sqrt(dx * dx + dz * dz)
-    mid(h - 3, ("%d blocks"):format(far + 0.5), colors.yellow)
-    if height(p) then mid(h - 2, height(p), colors.lightBlue) end
+    mid(h - 1, ("%d blocks"):format(far + 0.5), colors.yellow)
+    if height(p) then mid(h, height(p), colors.lightBlue) end
     if far < 2.5 then
       mid(8, "IT IS RIGHT HERE", colors.lime)
       if height(p) then mid(10, "Look " .. (p.y > me[2] and "up" or "down")) end
@@ -285,47 +386,49 @@ if job == "find" then
     local bearing = atan(dx, -dz)
     local turn = bearing - (heading or 0)
     turn = atan(math.sin(turn), math.cos(turn)) -- between half a turn left and half a turn right
-    arrow(turn, 4, h - 8, math.abs(turn) < 0.45 and heading and colors.lime or colors.orange)
-    if not heading then mid(2, "Up is north. Walk!", colors.lightGray)
+    arrow(turn, 5, h - 7, math.abs(turn) < 0.45 and heading and colors.lime or colors.orange)
+    if not heading then mid(3, "Up is north. Walk!", colors.lightGray)
     else
       local side, size = turn < 0 and "left" or "right", math.abs(turn)
-      mid(2, size < 0.45 and "Straight ahead" or size < 1.2 and "Bear " .. side or size < 2.4 and "Turn " .. side or "Turn around")
+      mid(3, size < 0.45 and "Straight ahead" or size < 1.2 and "Bear " .. side or size < 2.4 and "Turn " .. side or "Turn around")
     end
   end
   local function draw()
     t.setVisible(false)
     t.setBackgroundColor(colors.black); t.clear()
+    hits = {}
     local _, p = chosen()
-    if aim and p then drawAim(p) else drawList() end
+    if page ~= "list" and not p then show("list") end -- it is gone
+    if page == "one" then drawOne(p) elseif page == "guide" and p.x then drawGuide(p) else drawList() end
     t.setVisible(true)
   end
-  local function pick(step)
-    local at = (chosen() or 1) + step
-    if list[at] then sel = key(list[at]) end
-  end
   local ok, err = pcall(parallel.waitForAny, function()
+    draw()
     while true do
-      draw()
-      local ev, a, x, y = os.pullEvent()
-      if ev == "key" then
-        if a == keys.q and not aim then return
-        elseif a == keys.enter or a == keys.numPadEnter then aim = sel ~= nil
-        elseif a == keys.backspace or a == keys.left then aim = false
-        elseif aim and a == keys.d then -- mined: off the list, here and on the wall
-          local i, p = chosen()
-          if p and p.rare then rednet.broadcast({ ask = "mined", id = p.id }, PROTO); table.remove(list, i); aim, sel = false, list[i] and key(list[i]) end
-        elseif not aim and a == keys.down then pick(1)
-        elseif not aim and a == keys.up then pick(-1) end
-      elseif ev == "mouse_scroll" and not aim then pick(a)
-      elseif ev == "mouse_click" then -- advanced pocket computers have a touch screen
-        if aim then aim = false
-        else
-          local fit = math.floor((h - 4) / 3)
-          local first = math.max(1, math.min((chosen() or 1) - math.floor(fit / 2), #list - fit + 1))
-          local p = y >= 4 and list[first + math.floor((y - 4) / 3)]
-          if p then sel, aim = key(p), true end
+      local ev, a, x, y, _, distance = os.pullEvent()
+      if ev == "modem_message" then world[y] = distance ~= nil
+      elseif ev == "key" then
+        local back = a == keys.backspace or a == keys.left
+        if page == "list" then
+          if a == keys.q then return
+          elseif a == keys.enter or a == keys.numPadEnter then pick(0); if sel then show("one") end
+          elseif a == keys.down then pick(1)
+          elseif a == keys.up then pick(-1)
+          elseif a == keys.pageDown then pick(5)
+          elseif a == keys.pageUp then pick(-5)
+          elseif a == keys.tab or a == keys.right then tab, sel = ({ TURTLES = "HELP", HELP = "PLACES", PLACES = "TURTLES" })[tab], nil
+          elseif a == keys.left then tab, sel = ({ TURTLES = "PLACES", HELP = "TURTLES", PLACES = "HELP" })[tab], nil end
+        elseif back then show(page == "guide" and "one" or "list")
+        elseif page == "one" then
+          if a == keys.down then focus = focus + 1
+          elseif a == keys.up then focus = focus - 1
+          elseif (a == keys.enter or a == keys.numPadEnter) and hits[1 + focus] then hits[1 + focus][5]() end -- the first one is BACK
         end
+      elseif ev == "mouse_scroll" and page == "list" then pick(a)
+      elseif ev == "mouse_click" then -- advanced pocket computers have a touch screen
+        for _, b in ipairs(hits) do if x >= b[1] and x <= b[2] and y >= b[3] and y <= b[4] then b[5](); break end end
       end
+      if ev ~= "modem_message" and ev ~= "rednet_message" then draw() end -- a busy server sends hundreds of those
     end
   end, function()
     while true do
@@ -346,17 +449,15 @@ if job == "find" then
       rednet.broadcast({ ask = "where", build = BUILD }, PROTO)
       local stop = os.clock() + 2
       while os.clock() < stop do
-        local _, m = rednet.receive(PROTO, math.max(0.05, stop - os.clock()))
-        if type(m) == "table" and type(m.where) == "table" then
+        local from, m = rednet.receive(PROTO, math.max(0.05, stop - os.clock()))
+        if type(m) == "table" and type(m.where) == "table" and (not boss or from == boss or m.trusted and not trusted) then -- somebody else on the server may have a HIVE too
           if type(m.code) == "string" and load(m.code, "=hive", "t", {}) then -- a newer version
             local f = fs.open("hive.new", "w"); f.write(m.code); f.close()
             fs.delete(PROGRAM); fs.move("hive.new", PROGRAM)
             shell.run(PROGRAM, "find")
             return
           end
-          list, heard = m.where, true
-          local function far(p) return me and (p.x - me[1]) ^ 2 + (p.z - me[3]) ^ 2 or 0 end
-          table.sort(list, function(p, q) local i, j = far(p), far(q); if i ~= j then return i < j end return p.name < q.name end)
+          all, heard, boss, trusted = m.where, os.clock(), from, m.trusted == true
           os.queueEvent("hive_draw")
         end
       end
@@ -419,6 +520,7 @@ if job == "base" then
     if type(t) == "table" and t.all and t.one then ores = t; ores.custom, ores.seen = t.custom or {}, t.seen or {}; ores.wood = t.wood or "saplings" end
   end
   ores.farm = ores.farm or {} -- crops per farm turtle, one word per plot
+  ores.pockets = ores.pockets or {} -- pocket computers that may give orders
   ores.own = ores.own or {} -- wood, seeds and storage of single turtles, when chosen on the turtle itself
   local function pref(id, key) -- a switch on the wall is for all turtles, until one of them is set differently
     local own = ores.own[id] and ores.own[id][key]
@@ -566,6 +668,21 @@ if job == "base" then
     table.sort(ids)
     for _, id in ipairs(ids) do for _, v in ipairs(book.rare[id]) do if not v.gone then all[#all + 1] = v end end end
     return all
+  end
+  local near = {} -- how far away the last message of each sender came from
+  local function directory(to, build) -- for hive find: turtles, rare ore and ourselves
+    if near[to] and near[to] <= 16 and not ores.pockets[to] then ores.pockets[to] = true; saveOres() end -- whoever stood next to us may give orders. ponytail: IDs can be faked, as everywhere here
+    local list, ids = {}, {}
+    for id in pairs(book.where) do ids[id] = true end
+    for id in pairs(crew) do ids[id] = true end
+    for id in pairs(ids) do
+      local p, c = book.where[id] or {}, crew[id] or {}
+      list[#list + 1] = { id = id, name = c.name or p.name or "ID " .. id, x = p.x, y = p.y, z = p.z, about = p.about, away = p.away or away[id] or nil, old = c.at and os.clock() - c.at or (os.epoch("utc") - p.t) / 1000,
+        quiet = c.quiet, state = c.state, fuel = c.fuel, box = c.box, job = c.job, order = want[id] or c.order }
+    end
+    for i, v in ipairs(rares()) do list[#list + 1] = { id = v.id, name = ("%03d %s x%d"):format(i, v.name, v.n), x = v.x, y = v.y, z = v.z, away = v.away, old = 0, rare = true } end
+    if here then list[#list + 1] = { id = "base", name = "Main computer", x = here[1], y = here[2], z = here[3], old = 0, spot = true } end
+    rednet.send(to, { where = list, trusted = ores.pockets[to], code = type(build) == "number" and build < BUILD and code or nil }, PROTO)
   end
   local samples = {} -- one copy of the totals per minute, for the last hour
   local track = {} -- per turtle: progress, speed and working time since this screen started
@@ -1406,7 +1523,7 @@ if job == "base" then
   local function listener()
     while true do
       local ev, a, b, c, d, distance = os.pullEvent()
-      if ev == "modem_message" and type(d) == "table" and d.sProtocol == PROTO then away[c] = distance == nil end -- comes just before its rednet_message
+      if ev == "modem_message" and type(d) == "table" and d.sProtocol == PROTO then away[c], near[c] = distance == nil, distance end -- comes just before its rednet_message
       if ev == "modem_message" and here and b == GPS and d == "PING" and distance then
         peripheral.call(a, "transmit", c, GPS, here)
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.state then
@@ -1462,10 +1579,11 @@ if job == "base" then
         for _, f in ipairs(b.finds or {}) do alert(f, f) end
         for n in pairs(b.seen or {}) do if not ores.seen[n] then ores.seen[n] = true; saveOres() end end
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.ask == "where" then -- hive find
-        local list = {}
-        for id, p in pairs(book.where) do list[#list + 1] = { id = id, name = p.name, x = p.x, y = p.y, z = p.z, away = p.away, old = (os.epoch("utc") - p.t) / 1000 } end
-        for i, v in ipairs(rares()) do list[#list + 1] = { id = v.id, name = ("%03d %s x%d"):format(i, v.name, v.n), x = v.x, y = v.y, z = v.z, away = v.away, old = 0, rare = true } end
-        rednet.send(a, { where = list, code = type(b.build) == "number" and b.build < BUILD and code or nil }, PROTO)
+        directory(a, b.build)
+      elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and (b.ask == "order" or b.ask == "forget") then -- buttons of hive find
+        if ores.pockets[a] and b.ask == "order" and crew[b.id] and (b.order == "go" or b.order == "home") then order(b.id, b.order)
+        elseif ores.pockets[a] and b.ask == "forget" and b.id then crew[b.id], book.where[b.id], want[b.id] = nil, nil, nil end -- comes back by itself when it is heard again
+        directory(a, BUILD)
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.ask == "mined" then
         for _, v in ipairs(rares()) do if v.id == b.id then v.gone = true end end
       elseif typing and (ev == "char" or ev == "paste") then

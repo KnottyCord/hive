@@ -175,12 +175,53 @@ go(w,['scout','1','8','253','8'],9000,ended); right(w,v); assert w.last.linked a
 w,v=field(3,1,(8,253,8),0); go(w,['scout','3x1','8','253','8'],400); assert w.T.y<-100
 new=code.replace('local BUILD = ','local BUILD = 9'); w.mail=lua.table_from([lua.table_from({'code':new})]); assert go(w,['resume'],2000)=='reboot' and w.files['hive.lua']==new and (w.T.a,w.T.b,w.T.y)==(0,0,0), 'an update calls it home first'
 w=blank(extra='wide=26'); w.open=True # the pocket computer
-def pocket(evs):
-    w.sent=None; w.mail=lua.eval('{{where={{id="8 97 8",name="001 allthemodium x4",x=8,y=97,z=8,old=0,rare=true},{id=3,name="Miner-3",x=1,y=2,z=3,old=0}}}}'); w.events=None; w.read=None
-    w.events=lua.eval('{%s}'%','.join(['{"timer",0}','{"timer",0}']+['{"key",%s}'%q(e) for e in evs])); go(w,['find'],6); return '\n'.join((w.screen[i] or '') for i in range(1,20))
-t=pocket([]); assert '001 allthemodium x4' in t and '8 97 8' in t and 'Miner-3' in t,t
-t=pocket(['enter']); assert 'D: mined' in t and '8 97 8' in t,t
-t=pocket(['enter','d']); assert 'allthemodium' not in t and 'Miner-3' in t,t
+FIND=lambda: """{{where={{id="8 97 8",name="001 allthemodium x4",x=8,y=97,z=8,old=0,rare=true},{id="base",name="Main computer",x=0,y=70,z=0,old=0,spot=true},
+ {id=3,name="Miner-3",x=1,y=2,z=3,old=0,state="Tunnel 3/9 Y2",fuel=1500,box=0.3,job="mine",order="go"},{id=4,name="Farm-4",x=90,y=70,z=3,old=2,state="! No room in the storage chest, please empty it",fuel=300,box=1,job="farm",order="home"},
+ {id=5,name="Scout-5",x=5,y=90,z=3,old=200,quiet=300,state="Scanning",fuel=900,job="mine",order="go",away=true},{id=6,name="Old-6",x=40,y=60,z=3,old=9000},{id=7,name="Lost-7",old=1,state="! Lost: somebody picked me up. Put me on my dock, then press the button on my screen",fuel=5,job="tree",order="go"}%s},trusted=%s}}"""
+def pocket(evs,more='',trusted='true',args=['find'],secs=9,**k):
+    global w
+    w=blank(extra=k.get('extra','gps=true')+',wide=26,tall=20'); w.open=True; w.mail=lua.eval(FIND()%(more,trusted)) if more is not None else lua.eval('{}')
+    w.events=lua.eval('{%s}'%','.join(['{"timer",0}','{"timer",0}']+[x for e in evs for x in ('{"key",%s}'%q(e) if isinstance(e,str) else '{%s}'%','.join(q(x) if isinstance(x,str) else str(x) for x in e),'{"timer",0}')])); w.pocket=w.sent=None
+    go(w,args,secs); t='\n'.join((w.screen[i] or '') for i in range(1,21)); assert all(len(l)<=26 for l in t.split('\n')),t
+    if os.environ.get('SHOW'): print('---- pocket',evs); print(t)
+    return t
+sent=lambda: [dict(m[2].items()) for m in w.sent.values()] if w.sent else []
+CL=lambda x,y:('mouse_click',1,x,y)
+t=pocket([]); assert 'HELP 3' in t and re.search(r'>Miner-3 +\d+ ',t) and 'Tunnel 3/9' in t and 'allthemodium' not in t and re.search(r'Scout-5 +other dim',t),t
+t=pocket(['right']); assert 'Storage' not in t and 'No room in the' in t and 'Silent for 3 hours' in t and 'Lost: somebody' in t and 'Miner-3' not in t and 'Scout-5' not in t,t
+t=pocket(['left']); assert '001 allthemodium x4' in t and '8 97 8' in t and '>Main computer' in t,t
+assert pocket([CL(12,1)])==pocket(['right']) and pocket([CL(20,2)])==pocket(['left']), 'a click does the same as a key'
+t=pocket(['left','down','enter']); assert 'I MINED IT' in t and '8 97 8' in t,t
+t=pocket(['left','down','enter','down','enter']); assert 'allthemodium' not in t and 'Main computer' in t and {'ask':'mined','id':'8 97 8'} in sent(),t
+t=pocket(['enter']); assert 'Fuel 1500' in t and 'Chest 30%' in t and '> GUIDE ME THERE <' in t and 'CALL IT HOME' in t,t
+t=pocket(['enter','down','enter']); assert sent()==[{'ask':'order','id':3,'order':'home'}] and 'Told it to come home' in t,(t,sent())
+t=pocket(['enter','down','enter'],trusted='nil'); assert not sent() and 'within 16 blocks' in t,t
+t=pocket(['right','down','enter','down','enter']); assert 'please empty it' in t and sent() and sent()[0]['order']=='go',(t,sent())
+t=pocket(['right','enter','down','enter'])
+assert {'ask':'forget','id':6} in sent() and 'Old-6' not in t and 'HELP 2' in t,(t,sent())
+t=pocket(['enter','enter']); assert re.search(r'\d+ blocks',t) and '#' in t and '< BACK' in t,t
+t=pocket(['enter','enter','backspace','backspace']); assert t==pocket([])
+t=pocket([CL(3,1),CL(5,4),CL(9,13)]); assert re.search(r'\d+ blocks',t),t
+t=pocket([],extra='gps=nil'); assert 'No GPS here' in t,t
+w=blank(extra='gps=true,pocket={},wide=26,tall=20'); w.mail=lua.eval(FIND()%('','true')); go(w,[],5); assert 'TURTLES' in w.screen[1], 'hive alone on a pocket computer'
+t=pocket([],more=None,secs=15); assert 'does not' in t and 'loaded?' in t,t
+t=pocket([],more=None,secs=5); assert 'Asking' in t,t
+MANY=''.join(',{id=%d,name="Miner-%d",x=%d,y=2,z=3,old=0,state="Docked",order="go"}'%(i,i,i) for i in range(100,120))
+t=pocket([],MANY); assert '1-5/25 Q:quit' in t,t
+t=pocket([CL(24,20)]*9,MANY); assert '21-25/25' in t,t
+t=pocket([CL(24,20)]*9+[CL(2,19)]*9,MANY); assert '1-5/25' in t,t
+# another HIVE on the server is not listened to, and an old control room says less
+w=blank(extra='gps=true,wide=26,tall=20'); w.open=True; w.mail=lua.eval('{{from=1,where={{id=3,name="Mine-3",x=1,y=2,z=3,old=0}}},{from=2,where={{id=4,name="Theirs",x=1,y=2,z=3,old=0}}}}'); go(w,['find'],8)
+t='\n'.join((w.screen[i] or '') for i in range(1,21)); assert 'Mine-3' in t and 'Theirs' not in t,t
+# in another dimension the arrow would point nowhere
+w=blank(extra='gps=true,wide=26,tall=20'); w.open=True; w.mail=lua.eval(FIND()%('','true')); w.events=lua.eval('{{"timer",0},{"timer",0},{"modem_message","back",65535,3,"x"},{"key","enter"},{"timer",0}}'); go(w,['find'],8)
+t='\n'.join((w.screen[i] or '') for i in range(1,21)); assert 'Miner-3' not in t or 'other dim' in t or 'In another dimension' in t,t
+# the finder before this version fetches the new one by itself
+import subprocess
+was=subprocess.run(['git','-C',H,'show','d71ab51:hive.lua'],capture_output=True,text=True).stdout
+if was:
+    w=blank(extra='gps=true,wide=26,tall=20'); w.open=True; w.code=was; w.mail=lua.table_from([lua.table_from({'where':lua.table_from([]),'code':code})]); go(w,['find'],8); assert w.files['hive.lua']==code
+print('finder ok')
 
 # --- the turtle's own screen
 def scr(w): return '\n'.join((w.screen[i] or '').rstrip() for i in range(1,14))
@@ -518,8 +559,8 @@ assert shown(crowd([W(1)]*2,wall=(51,19),secs=12))==R(3,6) and shown(crowd([T(30
 assert shown(crowd([W(1)]*2,wall=(51,19),secs=74))==R(5,8)
 w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(5,14)
 
-# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 58
-for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6','bc748ad','e4b6628']:
+# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 60
+for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6','bc748ad','e4b6628','c175367','d71ab51']:
     was=subprocess.run(['git','-C',H,'show',old+':hive.lua'],capture_output=True,text=True).stdout
     if not was: continue
     w=blank(); w.wide=51; w.code=was; w.web=code; w.files=lua.eval('{["hive.url"]="http://x",["hive.lua"]="x"}')
@@ -547,8 +588,25 @@ def tell(m): return ('rednet_message',9,lua.eval(m),'hive')
 old_ev=ev; ev=lambda e: e if isinstance(e,str) and e.startswith('{') else old_ev(e)
 RT=C(48,6); w=rare([RARE,C(28,2),RT]); shot2(w,'rare'); t='\n'.join(full(w)); assert '100    97    -20' in t and '4 allthemodium' in t and 'x' in full(w)[8]
 w=rare([RARE,'{"rednet_message",9,{ask="mined",id="100 97 -20"},"hive"}',RARE,'{"rednet_message",9,{ask="where"},"hive"}',C(28,2),RT,C(47,9)]); t='\n'.join(full(w)); assert '100    97    -20' not in t and '200    97    -20' not in t and '300    97    -20' in t
-m=[m[2] for m in w.sent.values() if m[1]==9][-1]; assert m.where[1].name=='001 allthemodium x4' and m.where[1].x==200 and m.where[1].rare
+m=[m[2] for m in w.sent.values() if m[1]==9][-1]; v=[x for x in m.where.values() if x.rare][0]; assert v.name=='001 allthemodium x4' and v.x==200
 w=rare([RARE,C(36,2)]); assert 'Scout-3: Done' in '\n'.join(full(w)),full(w)
+
+# hive find gives orders, but only from a pocket computer that stood next to the main computer once
+def asks(msgs,dist,files='{}'):
+    M2=lambda m:['{"modem_message","left",65535,9,{sProtocol="hive"},%s}'%dist,'{"rednet_message",9,%s,"hive"}'%m]
+    T3='{"rednet_message",3,{state="Tunnel 3/9",name="Miner-3",job="mine",fuel=1500,version=1,order="go",boss=7,box=0.3,pos={x=1,y=2,z=3}},"hive"}'
+    T4='{"rednet_message",4,{state="! Lost",name="Miner-4",job="mine",fuel=9,version=1,order="go",boss=7},"hive"}'
+    return crowd([T3,T4]+[x for m in msgs for x in M2(m)],n=0,files=files)
+def told(w,i=3): return [m[2].order for m in w.sent.values() if m[1]==i and m[2].order]
+WH,CALL='{ask="where",build=%s}'%re.search(r'local BUILD = (\d+)',code)[1],'{ask="order",id=3,order="home"}'
+answer=lambda w:[m[2] for m in w.sent.values() if m[1]==9][-1]
+w=asks([WH],100); m=answer(w); e={x.id:x for x in m.where.values()}; assert not m.trusted and not m.code and e[3].state=='Tunnel 3/9' and e[3].x==1 and e[4].x is None and e[4].order=='go'
+assert not told(asks([WH,CALL],100)) and not told(asks([WH,CALL],'nil')), 'a stranger far away or in another dimension'
+w=asks([WH,CALL],9); assert told(w)==['home'] and answer(w).trusted and {x.id:x for x in answer(w).where.values()}[3].order=='home'
+w=asks([WH,CALL],500,files='{["hive.ores"]=[[%s]]}'%w.files['hive.ores']); assert told(w)==['home'], 'known from then on, also after a restart'
+w=asks([WH,'{ask="forget",id=4}'],9); assert [x.id for x in answer(w).where.values()]==[3]
+w=asks([WH,'{ask="order",id=99,order="go"}','{ask="order",id=3,order="dance"}','{ask="forget"}'],9); assert not told(w) and not told(w,99)
+w=asks(['{ask="where",build=59}'],100); assert answer(w).code, 'an older finder gets the new version'
 
 # no two buttons may touch, on any page and size
 def apart(w,what):
