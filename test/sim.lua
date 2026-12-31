@@ -134,6 +134,10 @@ local function placer(d) return function()
     if v and v.name ~= "minecraft:water" then return false, "Cannot place item here" end
     set(a, b, y, { name = "minecraft:water", state = { level = 0 } }); T.inv[T.sel] = { name = "minecraft:bucket", count = 1 }; return true
   elseif n == "minecraft:bucket" then
+    if v and v.lava then
+      if v.lava < 1000 then return false end
+      v.lava = v.lava - 1000; used(); give("minecraft:lava_bucket", 1); return true
+    end
     if not isSource(v) then return false end
     set(a, b, y, nil); used(); give("minecraft:water_bucket", 1); return true
   end
@@ -196,7 +200,7 @@ function turtle.getFuelLevel() return T.fuel end
 function turtle.getFuelLimit() return 100000 end
 local FUEL = { ["minecraft:coal"] = 80, ["minecraft:charcoal"] = 80, ["minecraft:coal_block"] = 800, ["minecraft:lava_bucket"] = 1000 }
 function turtle.refuel(k) local i = T.inv[T.sel]; if not i or not FUEL[i.name] then return false end if k == 0 then return true end
-  k = math.min(k or 64, i.count); T.fuel = T.fuel + k * FUEL[i.name]; takeFrom(T.inv, T.sel, k); return true end
+  k = math.min(k or 64, i.count); T.fuel = T.fuel + k * FUEL[i.name]; local lava = takeFrom(T.inv, T.sel, k) == "minecraft:lava_bucket"; if lava then give("minecraft:bucket", k) end return true end
 local function equipper(side) return function()
   pause()
   local i, old = T.inv[T.sel], T[side]
@@ -278,6 +282,14 @@ function bridge.exportItem(side, f)
   if n > 0 then S.net[f.name] = S.net[f.name] - n + left end
   return n - left
 end
+function bridge.exportFluid(side, f)
+  pause(0.05)
+  local v = side == "top" and get(at("up"))
+  if not (v and v.lava) then return nil, "INVENTORY_NOT_FOUND" end
+  local n = math.min(f.amount, S.fluid or 0, 14000 - v.lava)
+  S.fluid, v.lava = (S.fluid or 0) - n, v.lava + n
+  return n
+end
 function bridge.importItem(side, f)
   pause(0.05)
   local inv, size = target(side); if not inv then return 0, "INVENTORY_NOT_FOUND" end
@@ -290,12 +302,13 @@ end
 -- peripherals
 local SIDE = { front = "forward", back = "back", top = "up", bottom = "down" }
 local function on(side)
-  if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { isWireless = function() return true end } elseif u:find("crafting_table") then return "workbench", { craft = craft } else return nil end end
+  if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { isWireless = function() return true end, open = function() end, transmit = function() end } elseif u:find("crafting_table") then return "workbench", { craft = craft } else return nil end end
     return nil end
   local a, b, y = at(SIDE[side])
   local B = S.bridge
   if B and a == B[1] and b == B[2] and y == B[3] and not S.offline then return "rs_bridge", bridge end
   local v = get(a, b, y)
+  if v and v.lava then return "fluid_storage", {} end
   if v and v.inv then return "inventory", { list = function() pause(0.05); local o = {}; for s = 1, v.size do if v.inv[s] then o[s] = { name = v.inv[s].name, count = v.inv[s].count } end end return o end, size = function() return v.size end } end
 end
 local peripheral = {}
@@ -338,18 +351,20 @@ end
 S.files = S.files or {}; S.files["hive.lua"] = "x"
 local fs = { exists = function(n) return S.files[n] ~= nil end, delete = function(n) S.files[n] = nil end, move = function(a, b) S.files[b] = S.files[a]; S.files[a] = nil end,
   open = function(n, m) if m == "r" then if not S.files[n] then return nil end return { readAll = function() return S.files[n] end, close = function() end } end
-    local buf = {}; return { write = function(s) buf[#buf + 1] = s end, close = function() S.files[n] = table.concat(buf); if n == "hive.soil" then S.soils = (S.soils or 0) + 1 end end } end }
+    local buf = { m == "a" and S.files[n] or nil }; return { write = function(s) buf[#buf + 1] = s end, writeLine = function(s) buf[#buf + 1] = s .. "\n" end, close = function() S.files[n] = table.concat(buf); if n == "hive.soil" then S.soils = (S.soils or 0) + 1 end end } end }
 local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone, rs = redstone, fs = fs,
   textutils = { serialize = ser, unserialize = function(s) local f = load("return " .. s, "=u", "t", {}); return f and f() end },
   sleep = function(t) pause(math.max(0.05, t or 0)) end,
   print = function(s) S.log[#S.log + 1] = ("%7.0f %s"):format(clock, tostring(s)); if S.verbose then real.print(S.log[#S.log]) end end,
   gps = { locate = function() pause(0.1); if S.gps then return T.a, T.y + 70, T.b end end }, http = nil,
-  rednet = { open = function() end, isOpen = function() return true end, broadcast = function(m) S.last = m end,
+  rednet = { open = function() end, isOpen = function() return true end, broadcast = function(m) S.last = m end, send = function(to, m) S.sent = S.sent or {}; S.sent[#S.sent + 1] = { to, m } end, host = function() end,
     receive = function(_, t) if S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return 1, m end pause(t) end },
   os = { clock = function() return clock end, epoch = function() return clock * 1000 end, getComputerID = function() return 7 end, getComputerLabel = function() return S.label end, setComputerLabel = function(l) S.label = l end,
-    queueEvent = function() end, pullEvent = function() pause(1) end, reboot = function() S.rebooted = true; pause(1e9) end },
+    queueEvent = function() end, time = function() return 0 end, day = function() return 1 end, startTimer = function() return 0 end, date = function() return "00:00:00" end,
+    pullEvent = function() local me = coroutine.running(); S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
   shell = { getRunningProgram = function() return "hive.lua" end, run = function() return true end },
-  term = { clear = function() end, setCursorPos = function() end, setTextColor = function() end, setBackgroundColor = function() end, current = function() return {} end },
+  keys = {}, window = { create = function() local y = 1; return { setCursorPos = function(_, n) y = n end, blit = function(t) S.screen = S.screen or {}; S.screen[y] = t end, setVisible = function() end } end },
+  term = { getSize = function() return 51, 19 end, native = function() return {} end, redirect = function() end, setCursorBlink = function() end, write = function() end, clear = function() end, setCursorPos = function() end, setTextColor = function() end, setBackgroundColor = function() end, current = function() return env.term end },
   parallel = { waitForAny = function(...)
     local co, wake = {}, {}
     for i, f in ipairs({ ... }) do co[i] = coroutine.create(f); wake[i] = clock end
@@ -362,9 +377,9 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
       wake[i] = t
     end
   end },
-  colors = setmetatable({}, { __index = function() return 1 end }), settings = { get = function() end, set = function() end, save = function() end },
+  colors = setmetatable({ toBlit = function() return "0" end }, { __index = function() return 1 end }), settings = { get = function() end, set = function() end, save = function() end },
   pcall = pcall, error = error, ipairs = ipairs, pairs = pairs, next = next, type = type, tostring = tostring, tonumber = tonumber, select = select, math = math, string = string, table = table,
-  load = load, setmetatable = setmetatable, getmetatable = getmetatable, unpack = table.unpack, assert = assert, coroutine = coroutine, rawget = rawget, rawset = rawset }
+  load = load, setmetatable = setmetatable, getmetatable = getmetatable, unpack = table.unpack, utf8 = utf8, bit32 = bit32, assert = assert, coroutine = coroutine, rawget = rawget, rawset = rawset }
 env._G = env
 -- run until a time, or until stop() says so; returns the reason
 function S.run(args, seconds, stop)

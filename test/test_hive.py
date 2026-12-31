@@ -52,4 +52,12 @@ go(w,['magic','iron','1'],60)
 for _ in range(40): go(w,['resume'],random.randint(3,90))
 go(w,['resume'],5500)
 assert planted(w,M+'iron_crop')>=72 and w.T.right!='minecraft:crafting_table' and not D(w.ground), 'power cuts at any moment'
+w=world([],net={'minecraft:bucket':5,'minecraft:wheat':300,'minecraft:shears':1},extra='fluid=50000'); w.T.fuel=20
+w.blocks['0,0,1']=lua.eval('{name="tank",fixed=true,lava=0}')
+go(w,['ranch','sheep','4'],300)
+assert w.fluid<50000 and w.T.fuel>2000 and w.last.linked and not w.last.need, 'fuels itself with lava from the storage, no tanker'
+
+w=world([],net={'minecraft:lava_bucket':20}); w.T.fuel=20; w.mail=lua.eval('{{storage=false,order="go"}}')
+go(w,['ranch','sheep','4'],100)
+assert w.last.need and w.net['minecraft:lava_bucket']==20, 'switched off: leaves the storage alone and asks for the tanker'
 print('ok')
