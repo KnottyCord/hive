@@ -15,6 +15,8 @@
 --                        its way down there: keep that block and the ones below it free of cables
 --                        Such a turtle fuels itself from the storage (lava buckets first) and never calls the tanker. For lava
 --                        kept as a FLUID in the storage, put a fluid tank ON TOP of the dock instead of the fuel chest
+--                        A farm fills its water buckets there too, if the storage keeps water as a fluid. Farms that have
+--                        their pond keep two water buckets in the storage for the next farm
 --                        SETUP has a switch: REFINED STORAGE OFF makes every turtle use its chests and the tanker again
 --   hive ranch animal [size] [keep]  breeds cow, sheep, pig, chicken or goat in a fenced pen (5x5), keeps 8 adults
 --   hive tank            brings lava or coal from the chest behind it to every turtle that runs low (needs the GPS);
@@ -32,7 +34,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 51 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 52 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -2450,20 +2452,21 @@ end
 function fuelChest() -- on top; a fluid tank there may call itself an inventory too
   return peripheral.hasType("top", "inventory") and not peripheral.hasType("top", "fluid_storage") and not pcall(peripheral.call, "top", "getStored")
 end
+function store.scoop(fluid, full) -- one bucket out of the tank on top, into which the network pours what it keeps as a fluid
+  local had = count(full)
+  if count("minecraft:bucket") == 0 then store.take("minecraft:bucket", 1) end
+  store.ask("exportFluid", "top", { name = fluid, amount = 1000 })
+  each(function(n) if n == "minecraft:bucket" and count(full) == had then turtle.placeUp() end end)
+  return count(full) > had
+end
 function store.refuel(side, goal) -- fill the fuel chest up, or take some on board until we have goal
   if not store.find() then return end
   goal = goal or 4000
   local chest = side == "back" or fuelChest()
   if chest and select(2, contents(side)) >= 2500 or not chest and fuel() >= goal then return end
   if not chest and turtle.detectUp() then -- a tank: the network pours its lava in, we take it out by the bucket
-    local BUCKET, LAVA = "minecraft:bucket", "minecraft:lava_bucket"
-    if count(BUCKET) == 0 then store.take(BUCKET, 1) end
-    while fuel() < goal and count(BUCKET) > 0 and not pending do
-      store.ask("exportFluid", side, { name = "minecraft:lava", amount = 1000 })
-      local had = count(LAVA)
-      each(function(n) if n == BUCKET and count(LAVA) == had then turtle.placeUp() end end)
-      if count(LAVA) == had then break end
-      each(function(n) if n == LAVA then turtle.refuel() end end)
+    while fuel() < goal and not pending and store.scoop("minecraft:lava", "minecraft:lava_bucket") do
+      each(function(n) if n == "minecraft:lava_bucket" then turtle.refuel() end end)
     end
     if fuel() >= goal then return end
   end
@@ -2494,7 +2497,10 @@ function store.wants() -- what this job likes to have on board
       local full = count("minecraft:water_bucket")
       want("minecraft:water_bucket", 2)
       if full < 2 then want("minecraft:bucket", 1) end
-    else want("minecraft:bucket", 1) end
+    else -- an endless pond: keep two buckets of water in the storage, enough to start another farm
+      st.spare = math.max(0, 2 - select(2, store.stock("minecraft:water_bucket")))
+      want("minecraft:bucket", 1 + st.spare); list[#list].soft = true
+    end
     want("minecraft:dirt", 16)
     want("minecraft:torch", math.min(64, st.dark or 4 * st.size))
     local rich = store.magic() and select(2, store.stock(ESSENCE[1])) >= 1000 -- better soil comes after seeds and accelerators
@@ -2536,6 +2542,14 @@ end
 function store.restock() -- at the dock, after unloading: first make what is missing, then load it all at once
   if not store.find() then return end
   store.short = {}
+  if st.job == "farm" and not st.pond and not fuelChest() and turtle.detectUp() then -- water kept as a fluid
+    local n = 2 - count("minecraft:water_bucket") - select(2, store.stock("minecraft:water_bucket"))
+    if n > 0 then
+      store.have("minecraft:bucket", n, 0); store.unbench()
+      store.take("minecraft:bucket", n - count("minecraft:bucket"))
+      while n > 0 and store.scoop("minecraft:water", "minecraft:water_bucket") do n = n - 1 end
+    end
+  end
   local list = store.wants()
   for _, w in ipairs(list) do
     local n = w[2] - count(w[1])
@@ -3199,6 +3213,9 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
         if not good then st.leak = st.leak or "it does not stay in plot " .. p + 1; missing["help with water, " .. st.leak] = true end
       else missing["water bucket"] = true; must("down") end
     end
+    while good and x == 4 and p == 0 and st.pond and st.linked and (st.spare or 0) > 0 and count("minecraft:bucket") > 1 and find("minecraft:bucket") and turtle.placeDown() do
+      st.spare = st.spare - 1; sleep(1) -- it fills itself again
+    end
     if x == 4 then st.wet[p] = good or nil
     else st.ends = st.ends or {}; st.ends[x] = good or nil; st.pond = st.ends[3] and st.ends[5] or nil end
     must("up"); save()
@@ -3352,10 +3369,11 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     return false
   end
   if not st.pond and farmNext == 1 then
-    for _ = 1, 60 do -- say so before the long round begins, not after it
+    for k = 1, 60 do -- say so before the long round begins, not after it
       local n = lacking()
       if n <= 0 or st.order == "home" or pending then break end
-      say(("! Put %d water bucket%s in me"):format(n, n == 1 and "" or "s")); sleep(2)
+      say(("! Put %d water bucket%s in me%s"):format(n, n == 1 and "" or "s", st.linked and " or in the storage" or "")); sleep(2)
+      if k % 5 == 0 then store.restock() end
     end
   end
   goA(1); goY(1) -- the coal chest is above the dock, so step out first
