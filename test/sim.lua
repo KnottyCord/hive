@@ -304,6 +304,7 @@ end
 -- peripherals
 local SIDE = { front = "forward", back = "back", top = "up", bottom = "down" }
 local function on(side)
+  if side == "top" and S.wall then return "monitor", { getSize = function() return S.wall[1], S.wall[2] end, getTextScale = function() return 0.5 end, setTextScale = function() end } end
   if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { isWireless = function() return true end, open = function() end, transmit = function() end } elseif u:find("crafting_table") then return "workbench", { craft = craft } else return nil end end
     return nil end
   local a, b, y = at(SIDE[side])
@@ -318,6 +319,7 @@ function peripheral.hasType(side, t) local k = on(side); if not k then return ni
 function peripheral.getNames() local o = {}; for _, s in ipairs({ "left", "right", "front", "back", "top", "bottom" }) do if on(s) then o[#o + 1] = s end end return o end
 function peripheral.find(t) for _, s in ipairs(peripheral.getNames()) do local k, p = on(s); if k == t then return p end end end
 function peripheral.call(side, m, ...) local _, p = on(side); if not p then return nil end if not p[m] then error("No such method " .. m, 0) end return p[m](...) end
+function peripheral.getName() return "top" end -- the wall
 local redstone = {}
 function redstone.setOutput(side, v)
   local alt = get(at("down"))
@@ -358,16 +360,16 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
   textutils = { serialize = ser, unserialize = function(s) local f = load("return " .. s, "=u", "t", {}); return f and f() end },
   sleep = function(t) pause(math.max(0.05, t or 0)) end,
   print = function(s) S.log[#S.log + 1] = ("%7.0f %s"):format(clock, tostring(s)); if S.verbose then real.print(S.log[#S.log]) end end,
-  gps = { locate = function() pause(0.1); if S.gps then return T.a, T.y + 70, T.b end end }, http = false,
+  gps = { locate = function() pause(0.1); if S.gps then return T.a, T.y + 70, T.b end end }, http = { get = function() pause(0.2); return S.web and { readAll = function() return S.web end, close = function() end } end },
   rednet = { open = function() end, isOpen = function() return true end, broadcast = function(m) S.last = m end, send = function(to, m) S.sent = S.sent or {}; S.sent[#S.sent + 1] = { to, m } end, host = function() end,
     receive = function(_, t) if S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return 1, m end pause(t) end },
   os = { clock = function() return clock end, epoch = function() return clock * 1000 end, getComputerID = function() return 7 end, getComputerLabel = function() return S.label end, setComputerLabel = function(l) S.label = l end,
     queueEvent = function() end, time = function() return 0 end, day = function() return 1 end, startTimer = function() return 0 end, date = function() return "12:00" end,
     pullEvent = function() local me = coroutine.running(); S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
   shell = { getRunningProgram = function() return "hive.lua" end, run = function() return true end },
-  keys = setmetatable({}, { __index = function(_, k) return k end }), window = { create = function() local x, y = 1, 1; S.screen = {}
+  keys = setmetatable({}, { __index = function(_, k) return k end }), window = { create = function() local x, y = 1, 1; S.screen, S.ink, S.ground = {}, {}, {} -- the screen drawn last
     local function put(t) local old = S.screen[y] or ""; old = old .. (" "):rep(x - 1 - #old); S.screen[y] = old:sub(1, x - 1) .. t .. old:sub(x + #t); x = x + #t end
-    return { setCursorPos = function(a, b) x, y = a, b end, blit = put, write = put, setVisible = function() end, setTextColor = function() end, setBackgroundColor = function() end,
+    return { setCursorPos = function(a, b) x, y = a, b end, blit = function(t, fg, bg) S.ink[y], S.ground[y] = fg, bg; put((t:gsub("[\128-\255]", { ["\143"] = "\"", ["\140"] = "=", ["\131"] = "'" }))) end, write = put, setVisible = function() end, setTextColor = function() end, setBackgroundColor = function() end,
       clear = function() for n = 1, 60 do S.screen[n] = "" end end } end },
   term = { getSize = function() return S.wide or 39, S.wide and 19 or 13 end, native = function() return {} end, redirect = function() end, setCursorBlink = function() end, write = function() end, clear = function() end, setCursorPos = function() end, setTextColor = function() end, setBackgroundColor = function() end, current = function() return env.term end },
   parallel = { waitForAny = function(...)
@@ -382,7 +384,10 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
       wake[i] = t
     end
   end },
-  colors = setmetatable({ toBlit = function() return "0" end }, { __index = function() return 1 end }), settings = { get = function() end, set = function() end, save = function() end },
+  colors = (function() local c = {}
+    for i, n in ipairs({ "white", "orange", "magenta", "lightBlue", "yellow", "lime", "pink", "gray", "lightGray", "cyan", "purple", "blue", "brown", "green", "red", "black" }) do c[n] = 2 ^ (i - 1) end
+    c.toBlit = function(v) for i = 0, 15 do if v == 2 ^ i then return ("%x"):format(i) end end error("not a color: " .. tostring(v), 2) end
+    return c end)(), settings = { get = function() end, set = function() end, save = function() end },
   pcall = pcall, error = error, ipairs = ipairs, pairs = pairs, next = next, type = type, tostring = tostring, tonumber = tonumber, select = select, math = math, string = string, table = table,
   load = load, setmetatable = setmetatable, getmetatable = getmetatable, unpack = table.unpack, utf8 = utf8, bit32 = bit32, assert = assert, coroutine = coroutine, rawget = rawget, rawset = rawset }
 env._G = env
