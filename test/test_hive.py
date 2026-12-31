@@ -87,4 +87,113 @@ for gps in ('gps=true','gps=nil'):
         go(w,['mine','8','20','40','all'],random.randint(3,400))
         for _ in range(12 if gps=='gps=true' else 1): go(w,['resume'],random.randint(3,200)) # without GPS, a second cut while it is looking for its dock can lose it
         assert home(w,6000), ('power cuts',gps,seed,w.T.a,w.T.b,w.T.y,w.last.state)
+
+# --- the turtle's own screen
+def scr(w): return '\n'.join((w.screen[i] or '').rstrip() for i in range(1,14))
+def ev(e): return ('{"char",%s}'%q(e[1:]) if e[0]=="'" else '{%s}'%','.join(q(x) if isinstance(x,str) else str(x) for x in e) if isinstance(e,tuple) else '{"key",%s}'%q(e))
+def keys(w,args,evs,secs=5):
+    w.events=lua.eval('{%s}'%','.join(ev(e) for e in evs)); w.read=None
+    r=go(w,args,secs); w.events=None; w.read=None; return r
+def pick(w,args,path,secs=5,**k):
+    """walk by the words on the screen: '>word' moves to that row, other entries are keys"""
+    evs=[]
+    for p in path:
+        if p[0]=='>':
+            for _ in range(60):
+                keys(w,args,evs,3); lines=scr(w).split('\n')
+                cur=[l for l in lines[1:] if l.startswith('>') and not l.startswith('> ') and p[1:].lower() in l.lower()]
+                if cur: break
+                evs.append('down')
+            else: raise AssertionError('no row '+p+'\n'+scr(w))
+        else: evs.append(p)
+    return keys(w,args,evs,secs)
+def blank(**k):
+    w=world([('diamond_hoe',1),('wheat_seeds',64),('water_bucket',1),('water_bucket',1),('dirt',32),('torch',16)],bridge='nil',**k); w.mail=lua.eval('{}'); return w
+
+SHOW=os.environ.get('SHOW')
+def shot(w,t):
+    if SHOW: print('---- '+t); print(scr(w))
+w=blank(extra='gps=true'); keys(w,[],[],3); shot(w,'first'); assert 'WHAT SHOULD I DO?' in scr(w) and w.label=='Turtle-7'
+def step(evs,t): # one new process per page, always from the start: nothing is saved before START
+    keys(w,['resume'],evs,4); shot(w,t); return scr(w)
+A=['enter']
+assert 'Crop' in step(A,'farm')
+assert 'WHICH CROP?' in step(A+['enter'],'crops')
+B=A+['enter',"'c","'a","'r","'r",'enter']; assert 'carrot' in step(B,'carrot')
+B=A+['down',"'2",'down','right']; s=step(B,'2x2'); assert '< 2 >' in s
+s=step(B+['down','enter'],'plots'); assert 'Plot 2 ahead, 2 right' in s
+B+=['down','enter','down','enter',"'m","'e","'l",'enter','backspace']; assert 'mixed' in step(B,'mixed')
+s=step(B+['down','right'],'seeds'); assert 'throw' in s
+B+=['down']*4; s=step(B+['enter'],'dock'); assert 'BEFORE I START' in s
+assert keys(w,['resume'],B+['enter','enter'],60)=='reboot' and 'hive setup' in w.files['startup.lua']
+go(w,['setup'],100); st=lua.execute('return '+w.files['hive.state'])
+assert (st.crops,st.order,w.label,w.files['hive.setup'])==('wheat melon wheat wheat','go','Farm-7',None) and 'hive resume' in w.files['startup.lua']
+shot(w,'working'); go(w,['resume'],4000); shot(w,'later'); assert planted(w,'minecraft:wheat')>100 and w.last.edit
+
+# settings of a running turtle: the wall accepts them, live ones need no restart, sizes do, and what it knows stays
+s=(w.files['hive.state']); keys(w,['resume'],['down']); 
+r=pick(w,['resume'],['>SETTINGS','enter','>Extra seeds','right','>SAVE','enter'],20); shot(w,'saved')
+assert r=='time' and w.last.edit['set'].seeds is False and w.last.seeds is None
+n=w.last.edit.n; w.mail=lua.eval('{{seeds=true},{took=%d}}'%n); go(w,['resume'],20)
+assert w.last.edit is None and w.last.seeds is None, 'the old value of the wall is ignored until it knows the new one'
+w.mail=lua.eval('{{seeds=true}}'); go(w,['resume'],20); assert w.last.seeds is True, 'later the wall can change it again'
+old=lua.execute('return '+w.files['hive.state'])
+r=pick(w,['resume'],['>SETTINGS','enter','>Plots to the right','right','>SAVE','enter'],400); assert r=='reboot'
+go(w,['setup'],30); st=lua.execute('return '+w.files['hive.state'])
+assert st.size==6 and st.crops=='wheat melon wheat wheat wheat wheat' and st.pond==old.pond and st.base==old.base and st.order=='go'
+r=pick(w,['resume'],['>STOP','enter'],400); assert lua.execute('return '+w.files['hive.state']).order=='home' and 'START WORKING' in scr(w) and 'On my dock' in scr(w); shot(w,'home')
+keys(w,['resume'],['down','down','enter'],5); shot(w,'problems'); assert 'PROBLEMS' in scr(w)
+
+# every job starts from its screen
+for word,more,check in [('MINER',['enter',"'t","'i","'n",'enter','backspace'],lambda s:s.job=='mine' and s.ores.endswith(' tin@20@110')),('LUMBER',["'1","'2"],lambda s:s.job=='tree' and s.size==12),
+  ('RANCH',['right','right'],lambda s:s.job=='ranch' and s.crop=='pig' and s.keepers==8),('TANKER',[],lambda s:s.job=='tank'),('MAGIC',['enter',"'i","'r","'o","'n",'enter'],lambda s:s.crops=='mysticalagriculture:iron_seeds')]:
+    w=blank(); go(w,[],3)
+    names=['FARM','MAGIC','LUMBER','MINER','RANCH','TANKER']
+    evs=['down']*names.index(word)+['enter']+more
+    keys(w,['resume'],evs+['up'] if not more else evs+['down'],4); shot(w,word)
+    for k in range(20):
+        keys(w,['resume'],evs,4)
+        if any(l.startswith('>NEXT') for l in scr(w).split('\n')): break
+        evs.append('down')
+    assert keys(w,['resume'],evs+['enter','enter'],20)=='reboot',word; go(w,['setup'],3)
+    assert check(lua.execute('return '+w.files['hive.state'])),word+w.files['hive.state']
+
+# lost, then put back on the dock; and an update on the first screen
+w=blank(); go(w,['farm','wheat','1'],20); s=w.files['hive.state']; w.mail=lua.eval('{{order="go"}}'); go(w,['resume'],100)
+w.T.a,w.T.b,w.T.y,w.T.h=0,0,0,2; w.blocks['-1,0,0']=None; w.blocks['5,5,0']=lua.eval('{name="minecraft:chest",fixed=true,size=27,inv={}}')
+go(w,['resume'],20); shot(w,'lost'); assert 'I AM ON MY DOCK' in scr(w)
+assert go(w,['resume'],1)=='time'; w.T.a,w.T.b,w.T.y,w.T.h=6,5,0,1
+keys(w,['resume'],['enter'],30); assert 'I AM ON MY DOCK' not in scr(w)
+w=blank(); go(w,[],3); new=code.replace('local BUILD = ','local BUILD = 1'); w.mail=lua.table_from([lua.table_from({'code':new})]); assert go(w,['resume'],20)=='reboot' and w.files['hive.lua']==new
+shot(w,'x')
+
+# clicks of an advanced turtle: a row, the < and > of a value, the last line to go back
+w=blank(); go(w,[],3); C=lambda x,y:('mouse_click',1,x,y)
+keys(w,['resume'],[C(5,2),C(38,3),C(38,3),C(33,3)],4); shot(w,'clicks'); assert '< 2 >' in scr(w)
+keys(w,['resume'],[C(5,2),C(5,13)],4); assert 'WHAT SHOULD I DO?' in scr(w)
+# something in the way: TRY AGAIN on the screen
+w=world([('wheat',64),('shears',1)],bridge='nil'); w.mail=lua.eval('{{order="go"}}')
+for x,y,z in [(1,0,0),(0,1,0),(0,-1,0)]: w.blocks['%d,%d,%d'%(x,y,z)]=lua.eval('{name="minecraft:bedrock",fixed=true}')
+go(w,['ranch','sheep','4'],200); shot(w,'stuck'); assert 'TRY AGAIN' in scr(w) and 'PROBLEMS (' in scr(w)
+
+# the update itself, from version 47 at work
+import subprocess
+v47=subprocess.run(['git','-C',H,'show','c3dc36a:hive.lua'],capture_output=True,text=True).stdout
+if v47:
+    w=world([('diamond_hoe',1),('wheat_seeds',64),('water_bucket',1),('water_bucket',1),('dirt',32),('torch',16)],bridge='nil'); w.code=v47
+    go(w,['farm','wheat','1'],900); w.mail=lua.table_from([lua.table_from({'code':code})])
+    assert go(w,['resume'],600)=='reboot' and w.files['hive.lua']==code
+    w.code=code; go(w,['resume'],3000); assert planted(w,'minecraft:wheat')==74 and 'WHEAT' not in scr(w) and 'FARM' in scr(w); shot(w,'updated')
+
+# the control room takes over what was chosen on a turtle
+def base(events,files='{}'):
+    w=blank(); w.wide=51; w.files=lua.eval(files); w.files['hive.lua']='x'
+    w.events=lua.eval('{%s}'%','.join('{"rednet_message",9,%s,"hive"}'%e for e in events)); go(w,['base'],15); return w
+rep='{state="Tunnel 1/9",name="Miner-9",job="mine",fuel=5,version=1,order="go",ores=%s,storage=%s,boss=%s,edit=%s}'
+E9='{n=5,set={ores="iron tin@1@2",storage=false}}'
+w=base([rep%('"iron tin@1@2"','false','7',E9),rep%('"iron tin@1@2"','false','7','nil')])
+sent=[dict(m[2].items()) for m in w.sent.values() if m[1]==9]
+o=lua.execute('return '+w.files['hive.ores'])
+assert {'took':5} in sent and not any('ores' in m or 'storage' in m for m in sent) and o.own[9].storage is False and o.one[9]=='iron tin@1@2' and o.custom[1]=='tin@1@2', sent
+w=base([rep%('"iron tin@1@2"','false','8',E9)]); assert not any('took' in dict(m[2].items()) for m in (w.sent or lua.eval('{}')).values()), 'the turtle of another control room'
 print('ok')

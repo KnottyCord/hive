@@ -360,11 +360,14 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
   rednet = { open = function() end, isOpen = function() return true end, broadcast = function(m) S.last = m end, send = function(to, m) S.sent = S.sent or {}; S.sent[#S.sent + 1] = { to, m } end, host = function() end,
     receive = function(_, t) if S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return 1, m end pause(t) end },
   os = { clock = function() return clock end, epoch = function() return clock * 1000 end, getComputerID = function() return 7 end, getComputerLabel = function() return S.label end, setComputerLabel = function(l) S.label = l end,
-    queueEvent = function() end, time = function() return 0 end, day = function() return 1 end, startTimer = function() return 0 end, date = function() return "00:00:00" end,
+    queueEvent = function() end, time = function() return 0 end, day = function() return 1 end, startTimer = function() return 0 end, date = function() return "12:00" end,
     pullEvent = function() local me = coroutine.running(); S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
   shell = { getRunningProgram = function() return "hive.lua" end, run = function() return true end },
-  keys = {}, window = { create = function() local y = 1; return { setCursorPos = function(_, n) y = n end, blit = function(t) S.screen = S.screen or {}; S.screen[y] = t end, setVisible = function() end } end },
-  term = { getSize = function() return 51, 19 end, native = function() return {} end, redirect = function() end, setCursorBlink = function() end, write = function() end, clear = function() end, setCursorPos = function() end, setTextColor = function() end, setBackgroundColor = function() end, current = function() return env.term end },
+  keys = setmetatable({}, { __index = function(_, k) return k end }), window = { create = function() local x, y = 1, 1; S.screen = {}
+    local function put(t) local old = S.screen[y] or ""; old = old .. (" "):rep(x - 1 - #old); S.screen[y] = old:sub(1, x - 1) .. t .. old:sub(x + #t); x = x + #t end
+    return { setCursorPos = function(a, b) x, y = a, b end, blit = put, write = put, setVisible = function() end, setTextColor = function() end, setBackgroundColor = function() end,
+      clear = function() for n = 1, 60 do S.screen[n] = "" end end } end },
+  term = { getSize = function() return S.wide or 39, S.wide and 19 or 13 end, native = function() return {} end, redirect = function() end, setCursorBlink = function() end, write = function() end, clear = function() end, setCursorPos = function() end, setTextColor = function() end, setBackgroundColor = function() end, current = function() return env.term end },
   parallel = { waitForAny = function(...)
     local co, wake = {}, {}
     for i, f in ipairs({ ... }) do co[i] = coroutine.create(f); wake[i] = clock end
