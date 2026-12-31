@@ -95,6 +95,66 @@ for gps in ('gps=true','gps=nil'):
         for _ in range(12 if gps=='gps=true' else 1): go(w,['resume'],random.randint(3,200)) # without GPS, a second cut while it is looking for its dock can lose it
         assert home(w,6000), ('power cuts',gps,seed,w.T.a,w.T.b,w.T.y,w.last.state)
 
+# --- the scout: finds rare ore with a Geo Scanner, digs none of it, and gives its real coordinates
+def blank(**k):
+    w=world([('diamond_hoe',1),('wheat_seeds',64),('water_bucket',1),('water_bucket',1),('dirt',32),('torch',16)],bridge='nil',**k); w.mail=lua.eval('{}'); return w
+
+ATM='allthemodium:allthemodium_slate_ore'
+def field(rows,cols,dock,turned,chunky=True,seed=1,**k):
+    """one vein per chunk, in the chunks that the scout should cover, the first one around its dock"""
+    rnd=random.Random(seed); x,y,z=dock; f,s=[((1,0),(0,1)),((0,1),(-1,0)),((-1,0),(0,-1)),((0,-1),(1,0))][turned]
+    inv=[('minecraft:coal',64),('advancedperipherals:geo_scanner',1)]+([('advancedperipherals:chunk_controller',1)] if chunky else [])
+    w=world(inv,fuel=[('coal',64)]*9,bridge='nil',extra='mining=%d,turned=%d'%(y,turned),**k); w.label='s'; veins=[]
+    for i in range(rows):
+        for j in range(cols):
+            cx,cz=x//16+i*f[0]+j*s[0],z//16+i*f[1]+j*s[1]
+            vx,vz,vy=cx*16+rnd.randint(0,14),cz*16+rnd.randint(0,14),int(rnd.triangular(65,128))
+            cells=[(vx+p,vy+r_,vz+q_) for p,q_,r_ in [(0,0,0),(1,0,0),(0,1,0)]]; veins.append(cells)
+            for c in cells:
+                dx,dz=c[0]-x,c[2]-z
+                w.blocks['%d,%d,%d'%(dx*f[0]+dz*f[1],dx*s[0]+dz*s[1],c[1]-y)]=lua.eval('{name="%s",fixed=true}'%ATM)
+    return w,veins
+def found(w): return sorted((v[1],v[2],v[3],v[4]) for v in w.last.rare.values())
+def right(w,veins):
+    got=found(w); assert sum(g[3] for g in got)==3*len(veins),(len(got),sum(g[3] for g in got),len(veins))
+    allc={c for v in veins for c in v}; assert all(g[:3] in allc for g in got),got
+ended=lua.eval('function(s) return s.last and s.last.state:find("^Done") ~= nil end')
+for turned in range(4):
+    for chunky in (True,False):
+        w,v=field(3,2,(-37+5*turned,253,1000+turned),turned,chunky)
+        go(w,['scout','3x2',str(-37+5*turned),'253',str(1000+turned)],20000,ended)
+        assert w.last.state.startswith('Done'),w.last.state
+        right(w,v); assert (w.T.a,w.T.b,w.T.y,w.T.h)==(0,0,0,0) and w.scans>=24, 'home again'
+        assert (w.T.left=='advancedperipherals:chunk_controller')==chunky and w.last.quiet==(300 if chunky else None)
+        if turned==0: print('scout 3x2 chunks:',round(w.clock/60),'min',w.moves,'moves, chunk controller' if chunky else 'moves')
+# mined ones leave the list the next time, HOME is heard on the way, the scanner and pickaxe stay on board
+gone=v[0]
+for k in [k for k,b in w.blocks.items() if b and b.name==ATM][:3]: w.blocks[k]=False
+w.mail=lua.eval('{{order="go"}}'); go(w,['resume'],200); go(w,['resume'],20000,ended); assert sum(g[3] for g in found(w))==15,found(w)
+w,v=field(3,2,(8,253,8),0); go(w,['scout','3x2','8','253','8'],900); assert w.T.y<-100
+w.mail=lua.eval('{{order="home"}}'); w.run(lua.table_from(['resume']),2000); assert (w.T.a,w.T.b,w.T.y)==(0,0,0) and w.last.state=='Docked',w.last.state
+assert 'geo_scanner' in str([i.name for i in w.T.inv.values()]) and w.T.left.endswith('controller')
+# power cuts, with no GPS there
+for seed in range(12):
+    random.seed(seed); w,v=field(2,2,(8,253,8),seed%4,seed%3>0,seed); go(w,['scout','2x2','8','253','8'],random.randint(3,1500))
+    for _ in range(3): go(w,['resume'],random.randint(600,1500))
+    go(w,['resume'],30000,ended); right(w,v); assert (w.T.a,w.T.b,w.T.y)==(0,0,0),(seed,w.last.state)
+w,v=field(1,1,(0,253,0),0); w.gps=True; go(w,['scout','1'],3000,ended); right(w,v) # a GPS will do too
+w,v=field(1,1,(8,253,8),0); go(w,['scout','1'],60); assert 'Where is my dock' in w.last.state,w.last.state
+w,v=field(1,1,(8,253,8),0); w.T.inv[2]=None; go(w,['scout','1','8','253','8'],60); assert 'Geo Scanner' in w.last.state
+
+w,v=field(1,1,(8,253,8),0); w.net['minecraft:lava_bucket']=9; w.net['minecraft:iron_ingot']=500; w.bridge=lua.eval('{0,0,-1}'); w.blocks['0,0,-1']=lua.eval('{name="advancedperipherals:rs_bridge",fixed=true}')
+go(w,['scout','1','8','253','8'],9000,ended); right(w,v); assert w.last.linked and w.T.left.endswith('controller') and not w.net['advancedperipherals:geo_scanner'], 'with an RS Bridge under the dock'
+w,v=field(3,1,(8,253,8),0); go(w,['scout','3x1','8','253','8'],400); assert w.T.y<-100
+new=code.replace('local BUILD = ','local BUILD = 9'); w.mail=lua.table_from([lua.table_from({'code':new})]); assert go(w,['resume'],2000)=='reboot' and w.files['hive.lua']==new and (w.T.a,w.T.b,w.T.y)==(0,0,0), 'an update calls it home first'
+w=blank(extra='wide=26'); w.open=True # the pocket computer
+def pocket(evs):
+    w.sent=None; w.mail=lua.eval('{{where={{id="8 97 8",name="001 allthemodium x4",x=8,y=97,z=8,old=0,rare=true},{id=3,name="Miner-3",x=1,y=2,z=3,old=0}}}}'); w.events=None; w.read=None
+    w.events=lua.eval('{%s}'%','.join(['{"timer",0}','{"timer",0}']+['{"key",%s}'%q(e) for e in evs])); go(w,['find'],6); return '\n'.join((w.screen[i] or '') for i in range(1,20))
+t=pocket([]); assert '001 allthemodium x4' in t and '8 97 8' in t and 'Miner-3' in t,t
+t=pocket(['enter']); assert 'D: mined' in t and '8 97 8' in t,t
+t=pocket(['enter','d']); assert 'allthemodium' not in t and 'Miner-3' in t,t
+
 # --- the turtle's own screen
 def scr(w): return '\n'.join((w.screen[i] or '').rstrip() for i in range(1,14))
 def ev(e): return ('{"char",%s}'%q(e[1:]) if e[0]=="'" else '{%s}'%','.join(q(x) if isinstance(x,str) else str(x) for x in e) if isinstance(e,tuple) else '{"key",%s}'%q(e))
@@ -114,8 +174,6 @@ def pick(w,args,path,secs=5,**k):
             else: raise AssertionError('no row '+p+'\n'+scr(w))
         else: evs.append(p)
     return keys(w,args,evs,secs)
-def blank(**k):
-    w=world([('diamond_hoe',1),('wheat_seeds',64),('water_bucket',1),('water_bucket',1),('dirt',32),('torch',16)],bridge='nil',**k); w.mail=lua.eval('{}'); return w
 
 SHOW=os.environ.get('SHOW')
 def shot(w,t):
@@ -153,9 +211,9 @@ keys(w,['resume'],['down','down','enter'],5); shot(w,'problems'); assert 'PROBLE
 
 # every job starts from its screen
 for word,more,check in [('MINER',['enter',"'t","'i","'n",'enter','backspace'],lambda s:s.job=='mine' and s.ores.endswith(' tin@20@110')),('LUMBER',["'1","'2"],lambda s:s.job=='tree' and s.size==12),
-  ('RANCH',['right','right'],lambda s:s.job=='ranch' and s.crop=='pig' and s.keepers==8),('TANKER',[],lambda s:s.job=='tank'),('MAGIC',['enter',"'i","'r","'o","'n",'enter'],lambda s:s.crops=='mysticalagriculture:iron_seeds')]:
+  ('RANCH',['right','right'],lambda s:s.job=='ranch' and s.crop=='pig' and s.keepers==8),('TANKER',[],lambda s:s.job=='tank'),('SCOUT',["'5",'down','right','down','enter',"'8","' ","'2","'5","'3","' ","'-","'9",'enter'],lambda s:s.scout[1]==5 and s.scout[2]==4 and (s.dock.x,s.dock.y,s.dock.z)==(8,253,-9)),('MAGIC',['enter',"'i","'r","'o","'n",'enter'],lambda s:s.crops=='mysticalagriculture:iron_seeds')]:
     w=blank(); go(w,[],3)
-    names=['FARM','MAGIC','LUMBER','MINER','RANCH','TANKER']
+    names=['FARM','MAGIC','LUMBER','MINER','SCOUT','RANCH','TANKER']
     evs=['down']*names.index(word)+['enter']+more
     keys(w,['resume'],evs+['up'] if not more else evs+['down'],4); shot(w,word)
     for k in range(20):
@@ -258,12 +316,22 @@ assert shown(crowd([W(1)]*2,wall=(51,19),secs=74))==R(5,8)
 w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(5,14)
 
 # the control room installs this version by itself, once: from 48 (49 never started in the game) and from 50
-for old in ['ac1a57d','fa8a092']:
+for old in ['ac1a57d','fa8a092','57612b2']:
     was=subprocess.run(['git','-C',H,'show',old+':hive.lua'],capture_output=True,text=True).stdout
     if not was: continue
     w=blank(); w.wide=51; w.code=was; w.web=code; w.files=lua.eval('{["hive.url"]="http://x",["hive.lua"]="x"}')
     assert go(w,['base'],90)=='reboot' and w.files['hive.lua']==code and w.files['hive.push'], old
     f=w.files; w=blank(); w.wide=51; w.files=f; w.web=code; assert go(w,['base'],90)=='time', 'installs once'
+
+# rare ore: from the scout to the wall and to the pocket computer, and crossed off from there
+RARE='{"rednet_message",3,{state="Done: 9 veins",name="Scout-3",job="mine",fuel=1500,version=1,run="r",order="home",boss=7,rare={%s}},"hive"}'%','.join('{%d,97,-20,4,"allthemodium"}'%(100*i) for i in range(1,10))
+def rare(evs,**k): return crowd(evs,n=0,**k)
+def tell(m): return ('rednet_message',9,lua.eval(m),'hive')
+old_ev=ev; ev=lambda e: e if isinstance(e,str) and e.startswith('{') else old_ev(e)
+RT=C(48,6); w=rare([RARE,C(28,2),RT]); shot2(w,'rare'); t='\n'.join(full(w)); assert '100    97    -20' in t and '4 allthemodium' in t and 'x' in full(w)[8]
+w=rare([RARE,'{"rednet_message",9,{ask="mined",id="100 97 -20"},"hive"}',RARE,'{"rednet_message",9,{ask="where"},"hive"}',C(28,2),RT,C(47,9)]); t='\n'.join(full(w)); assert '100    97    -20' not in t and '200    97    -20' not in t and '300    97    -20' in t
+m=[m[2] for m in w.sent.values() if m[1]==9][-1]; assert m.where[1].name=='001 allthemodium x4' and m.where[1].x==200 and m.where[1].rare
+w=rare([RARE,C(36,2)]); assert 'Scout-3: Done' in '\n'.join(full(w)),full(w)
 
 # no two buttons may touch, on any page and size
 def apart(w,what):
@@ -278,10 +346,10 @@ real=code; code=code.replace('buttons[name] = mine','buttons[name] = mine; redne
 farm='{["hive.stats"]=[[{life={},by={},last={},lava={%s}}]]}'%','.join('{x=%d,y=1,z=0,n=5}'%(40*i) for i in range(14))
 TAB=lambda i:C(4+8*i,2)
 for wall in (None,(51,19),(79,38),(164,81)):
-    for name,evs in {'turtles':[],'ores':[TAB(1)],'add':[TAB(1),C(5,18)],'farm':[TAB(2)],'stats':[TAB(3)],'lava':[TAB(3),C(35,6)],'setup':[TAB(5)]}.items():
+    for name,evs in {'turtles':[],'ores':[TAB(1)],'add':[TAB(1),C(5,18)],'farm':[TAB(2)],'stats':[TAB(3)],'lava':[TAB(3),C(30,6)],'rare':[RARE,TAB(3),C(48,6)],'setup':[TAB(5)]}.items():
         if wall and name=='add': continue
-        page={'lava':'STATS'}.get(name,name.upper())
-        w=crowd(evs+([('monitor_touch','top',int(wall[0]*.68),6)] if wall and name=='lava' else []),wall=wall,files=farm.replace('={life','={life') if not wall else farm[:-1]+',["hive.ores"]=[[{all="iron",one={},custom={},farm={},seen={},own={},wood="",wall="%s"}]]}'%page,farmer=True)
+        page={'lava':'STATS','rare':'STATS'}.get(name,name.upper())
+        w=crowd(evs+([('monitor_touch','top',int(wall[0]*(.58 if name=='lava' else .94)),6)] if wall and name in ('lava','rare') else []),wall=wall,files=farm.replace('={life','={life') if not wall else farm[:-1]+',["hive.ores"]=[[{all="iron",one={},custom={},farm={},seen={},own={},wood="",wall="%s"}]]}'%page,farmer=True)
         shot2(w,name+str(wall)); apart(w,(name,wall))
 code=real
 print('ok')

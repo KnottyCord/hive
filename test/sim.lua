@@ -13,6 +13,8 @@ local function raw(a, b, y)
   local v = S.blocks[key(a, b, y)]
   if v ~= nil then return v or nil end
   if y >= 0 then return nil end
+  if S.mining then local Y = y + S.mining -- the Mining Dimension of ATM10
+    return { name = "minecraft:" .. (Y > 251 and "grass_block" or Y > 247 and "dirt" or Y > 128 and "stone" or Y > 64 and "deepslate" or Y > 0 and "netherrack" or "end_stone") } end
   if y == -1 then return { name = "minecraft:grass_block" } end
   if y < -60 then return { name = "minecraft:bedrock", fixed = true } end
   if y < -10 and (a * 7 + b * 13 + y * 5) % 97 == 0 then return { name = "minecraft:iron_ore" } end
@@ -204,8 +206,9 @@ function turtle.refuel(k) local i = T.inv[T.sel]; if not i or not FUEL[i.name] t
 local function equipper(side) return function()
   pause()
   local i, old = T.inv[T.sel], T[side]
-  if i and not (i.name:find("modem") or i.name == "minecraft:diamond_pickaxe" or i.name == "minecraft:diamond_hoe" or i.name == "minecraft:crafting_table") then return false, "Not a valid upgrade" end
+  if i and not (i.name:find("modem") or i.name == "minecraft:diamond_pickaxe" or i.name == "minecraft:diamond_hoe" or i.name == "minecraft:crafting_table" or i.name:find("geo_scanner") or i.name:find("chunk_controller")) then return false, "Not a valid upgrade" end
   if i then takeFrom(T.inv, T.sel, 1) end
+  if old and old:find("modem") then S.open = false end
   T[side] = i and i.name; if old then give(old, 1) end
   return true
 end end
@@ -305,7 +308,16 @@ end
 local SIDE = { front = "forward", back = "back", top = "up", bottom = "down" }
 local function on(side)
   if side == "top" and S.wall then return "monitor", { getSize = function() return S.wall[1], S.wall[2] end, getTextScale = function() return 0.5 end, setTextScale = function() end } end
-  if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { isWireless = function() return true end, open = function() end, transmit = function() end } elseif u:find("crafting_table") then return "workbench", { craft = craft } else return nil end end
+  if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { isWireless = function() return true end, open = function() end, transmit = function() end } elseif u:find("chunk_controller") then return "chunky", {} elseif u:find("geo_scanner") then return "geo_scanner", { scan = function(r)
+      if clock < (S.rest or 0) then return nil, "scanBlocks is on cooldown" end
+      S.rest, S.scans = clock + 2, (S.scans or 0) + 1
+      local out, w = {}, DIR[S.turned or 0] -- the scanner knows east (x) and south (z), not where the turtle looks
+      for a = -r, r do for b = -r, r do for y = -r, r do
+        local v = get(T.a + a, T.b + b, T.y + y)
+        if v and (r < 2 or v.name:find("^allthemodium")) then out[#out + 1] = { name = v.name, x = a * w[1] - b * w[2], y = y, z = a * w[2] + b * w[1], tags = {} } end
+      end end end
+      return out end }
+    elseif u:find("crafting_table") then return "workbench", { craft = craft } else return nil end end
     return nil end
   local a, b, y = at(SIDE[side])
   local B = S.bridge
@@ -360,9 +372,9 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
   textutils = { serialize = ser, unserialize = function(s) local f = load("return " .. s, "=u", "t", {}); return f and f() end },
   sleep = function(t) pause(math.max(0.05, t or 0)) end,
   print = function(s) S.log[#S.log + 1] = ("%7.0f %s"):format(clock, tostring(s)); if S.verbose then real.print(S.log[#S.log]) end end,
-  gps = { locate = function() pause(0.1); if S.gps then return T.a, T.y + 70, T.b end end }, http = { get = function() pause(0.2); return S.web and { readAll = function() return S.web end, close = function() end } end },
-  rednet = { open = function() end, isOpen = function() return true end, broadcast = function(m) S.last = m end, send = function(to, m) S.sent = S.sent or {}; S.sent[#S.sent + 1] = { to, m } end, host = function() end,
-    receive = function(_, t) if S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return 1, m end pause(t) end },
+  gps = { locate = function() pause(0.1); if S.gps then return T.a, T.y + (S.mining or 70), T.b end end }, http = { get = function() pause(0.2); return S.web and { readAll = function() return S.web end, close = function() end } end },
+  rednet = { open = function() S.open = true end, isOpen = function() return S.open == true end, broadcast = function(m) S.last = m; S.casts = (S.casts or 0) + 1 end, send = function(to, m) S.sent = S.sent or {}; S.sent[#S.sent + 1] = { to, m } end, host = function() end,
+    receive = function(_, t) if S.open and S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return 1, m end pause(t) end },
   os = { clock = function() return clock end, epoch = function() return clock * 1000 end, getComputerID = function() return 7 end, getComputerLabel = function() return S.label end, setComputerLabel = function(l) S.label = l end,
     queueEvent = function() end, time = function() return 0 end, day = function() return 1 end, startTimer = function() return 0 end, date = function() return "12:00" end,
     pullEvent = function() local me = coroutine.running(); S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
