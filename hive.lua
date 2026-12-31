@@ -41,7 +41,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 55 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 56 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -2136,6 +2136,13 @@ if job == "resume" then
   if not f then error("Nothing to resume", 0) end
   st = textutils.unserialize(f.readAll()); f.close()
   if not st then error("Saved state is damaged: put me on the dock and start the job again", 0) end
+  -- Broken and placed again? The game then drops everything on board and forgets the selected slot, which is back at 1. A restart
+  -- on the spot keeps both, and ui.rest() sees to it that we never stay on an empty slot 1. st.placed: wait for a person
+  if st.rest and st.job ~= "none" and turtle.getSelectedSlot() == 1 then
+    local n = 0
+    for s = 1, 16 do n = n + turtle.getItemCount(s) end
+    if n == 0 then st.placed = true; save() end
+  end
 else
   local size = tonumber(args[2]) or (job == "tree" and 8 or 16)
   local crop, plots, crops, keep
@@ -2179,7 +2186,7 @@ else
     local f = setup.same and fs.open(STATE, "r")
     if f then old = textutils.unserialize(f.readAll()); f.close() end
     if type(old) == "table" and old.job == job then -- the same dock and work, only other sizes: keep what we know about the place
-      for _, k in ipairs({ "home", "y0", "base", "got", "finds", "keep", "known", "seen", "lava", "roof", "pond", "ends", "tanker", "aside" }) do st[k] = old[k] or st[k] end
+      for _, k in ipairs({ "home", "y0", "base", "got", "finds", "keep", "known", "seen", "lava", "roof", "pond", "ends", "tanker", "aside", "placed" }) do st[k] = old[k] or st[k] end
       if old.plots and plots and old.plots[1] == plots[1] then st.altar = old.altar end -- it stands behind the last plot
     end
     if args.dock then st.home, st.y0 = nil, nil end -- typed in: look again which way we stand
@@ -2214,7 +2221,13 @@ if st.job == "farm" then st.crops = st.crops or (st.crop .. " "):rep(st.size):su
 local function say(s) if s ~= state then state = s; if s:sub(1, 1) == "!" then ui.complain(s:sub(3)) end end end
 local function fuel() local f = turtle.getFuelLevel(); return f == "unlimited" and math.huge or f end
 
-local function intend(op) st.op, st.fuel = op, fuel(); save() end -- noted before every step, see settle()
+function ui.rest() -- the slot to stay on: 1, but never while it is empty (see st.placed)
+  turtle.select(turtle.getItemCount(1) > 0 and 1 or 2)
+  st.rest = true
+end
+local function intend(op)
+  if turtle.getSelectedSlot() == 1 and turtle.getItemCount(1) == 0 then ui.rest() end
+  st.op, st.fuel = op, fuel(); save() end -- noted before every step, see settle()
 local function turn(right)
   intend(right and "right" or "left")
   if right then turtle.turnRight() else turtle.turnLeft() end
@@ -2472,7 +2485,7 @@ function each(fn) -- fn(name) for every used slot, with that slot selected
     local i = turtle.getItemDetail(s)
     if i then turtle.select(s); fn(i.name, s) end
   end
-  turtle.select(1)
+  ui.rest()
 end
 local function worthy(slot) -- ores, gems, your own filters and tools; everything else is rubbish
   local i = turtle.getItemDetail(slot, true)
@@ -2880,7 +2893,7 @@ function store.restock() -- at the dock, after unloading: first make what is mis
     for s = 1, 16 do if turtle.getItemCount(s) == 0 then free = free + 1 end end
     if n > 0 and free > 5 then store.take(w[1], n) end -- the rest is room for the harvest
   end
-  turtle.select(1)
+  ui.rest()
 end
 function store.why() -- short of what?
   local list = {}
@@ -3046,7 +3059,7 @@ local function service() -- at the dock: unload and refuel
   end)
   face(0)
   for _, s in ipairs(extra) do turtle.select(s); turtle.drop() end
-  turtle.select(1)
+  ui.rest()
   if st.job == "farm" and (st.short ~= false or not st.pond and count("minecraft:water_bucket") < 2) or st.job == "ranch" and count("minecraft:" .. FOOD[st.crop]) < 64 or st.job == "gps" then -- supplies may wait in either chest
     local function pull(suck, drop)
       for _ = 1, 15 do if not hasRoom() or not suck() then break end end
@@ -3113,7 +3126,7 @@ local function lava(b, d)
       if i and i.name == "minecraft:lava_bucket" then turtle.select(s); turtle.refuel(1); break end
     end
   end
-  turtle.select(1)
+  ui.rest()
 end
 local function follow(rule, depth, mode)
   if depth == 0 then dug = 0 end
@@ -3432,7 +3445,7 @@ function JOBS.tree() -- lane straight ahead, one tree every 5 blocks on the righ
     if want and not slot then return false end
     goY(ROOF); face(1)
     local ok, b = turtle.inspect()
-    if want and not ok then turtle.select(slot); turtle.place(); turtle.select(1)
+    if want and not ok then turtle.select(slot); turtle.place(); ui.rest()
     elseif not want and ok and JUNK[b.name] then turtle.dig() end
     st.roof[i] = want
     goY(0); face(1)
@@ -3479,7 +3492,7 @@ function JOBS.tree() -- lane straight ahead, one tree every 5 blocks on the righ
       each(function(n, s) if not slot and goodSapling(n) then kind, slot = n, s end end)
     end
     if kind and not roof(i, kind) then noBlocks = true end
-    if slot then turtle.select(slot); turtle.place(); turtle.select(1) end
+    if slot then turtle.select(slot); turtle.place(); ui.rest() end
     if turtle.detect() then planted = planted + 1 end
   end
   if noBlocks then say("! Oak needs a roof: put 8 cobblestone in me"); sleep(3) end
@@ -3976,7 +3989,18 @@ local function gpsHeading(p) -- steps forward once to learn the heading; returns
 end
 function atDock()
   for _ = 1, 4 do
-    if peripheral.hasType("back", "inventory") then st.a, st.b, st.y, st.h = 0, 0, 0, 0; save(); return true end
+    if peripheral.hasType("back", "inventory") then
+      st.a, st.b, st.y, st.h = 0, 0, 0, 0
+      if st.placed then -- maybe another dock: look again where we are, and which way we stand
+        local p = st.job ~= "gps" and locate()
+        if p then
+          if st.home and (p.x ~= st.home.x or p.y ~= st.home.y or p.z ~= st.home.z) then st.next = 1 end
+          st.home, st.dock = nil, st.dock and p
+        end
+        st.placed, st.op, st.real, st.seek = nil, nil, nil, nil
+      end
+      save(); return true
+    end
     turtle.turnRight()
   end
 end
@@ -4255,6 +4279,7 @@ local function handle(from, m)
   end
 end
 local function install() -- only ever called on the dock, where a restart is always safe
+  ui.rest()
   if type(pending) == "table" then
     local f = fs.open("hive.setup", "w"); f.write(textutils.serialize(pending)); f.close()
     autostart("setup")
@@ -4279,7 +4304,7 @@ local function radio()
       elseif turns % 5 == 0 then -- not sure of ourselves: ask the GPS, now and then
         local x, y, z = gps.locate(1)
         if x then pos = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5) }
-        elseif st.home then -- lost, but the last known place is right to about a block
+        elseif st.home and not st.placed then -- lost, but the last known place is right to about a block
           local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
           pos = { x = st.home.x + st.a * f[1] + st.b * s[1], y = st.home.y + st.y, z = st.home.z + st.a * f[2] + st.b * s[2], about = true }
         end
@@ -4288,7 +4313,7 @@ local function radio()
       local f = fuel()
       if state:find("^Docked") or state:find("%d/%d+$") then measure() end
       local where = st.y0 and (state:find("^Tunnel") or state:find("^Lava")) and (" Y" .. st.y0 + st.y)
-        or not st.home and state:find("^! Lost") and (" (%d ahead, %d right, %d down from its dock)"):format(st.a, st.b, -st.y) or ""
+        or not st.home and not st.placed and state:find("^! Lost") and (" (%d ahead, %d right, %d down from its dock)"):format(st.a, st.b, -st.y) or ""
       local rare
       if st.scout then rare = {}; for i, v in ipairs(ui.rare) do rare[i] = { v.x, v.y, v.z, v.n, v.name } end end
       rednet.broadcast({ run = RUN, pos = pos, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
@@ -4327,10 +4352,11 @@ local function work()
   end
   if job == "resume" then
     say("Locating")
-    local ok, r = guard(findPlace)
+    local ok, r
+    if not st.placed then ok, r = guard(findPlace) end -- else a person has to say so: no step before that
     while not (ok and r) do
       ui.call()
-      say(st.home and not st.dock and not locate() and "! No GPS signal: waiting for it to find my place" or "! Lost: put me back on my dock and tell me so on my screen")
+      say(st.placed and "! Lost: somebody picked me up. Put me on my dock, then press the button on my screen" or st.home and not st.dock and not locate() and "! No GPS signal: waiting for it to find my place" or "! Lost: put me back on my dock and tell me so on my screen")
       for _ = 1, 5 do if not ui.redock then sleep(1) end end
       if ui.redock then
         ui.redock = false
@@ -4338,7 +4364,7 @@ local function work()
         say("! Lost: there is no chest next to me, this is not my dock"); sleep(5)
       end
       if pending then install() end
-      if st.home and locate() then ok, r = guard(findPlace) end -- after a server restart the GPS may wake up later than we do
+      if not st.placed and st.home and locate() then ok, r = guard(findPlace) end -- after a server restart the GPS may wake up later than we do
     end
   else
     while not atDock() do say("! Place a chest behind me"); sleep(3); if type(pending) == "table" then install() end end

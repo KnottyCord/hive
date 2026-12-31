@@ -95,6 +95,33 @@ for gps in ('gps=true','gps=nil'):
         for _ in range(12 if gps=='gps=true' else 1): go(w,['resume'],random.randint(3,200)) # without GPS, a second cut while it is looking for its dock can lose it
         assert home(w,6000), ('power cuts',gps,seed,w.T.a,w.T.b,w.T.y,w.last.state)
 
+# broken and placed again: waits for a person, wherever it stands; a restart on the spot does not
+def replace(w,at=(0,0,0,0)):
+    w.T.inv=lua.eval('{}'); w.T.sel=1; w.T.a,w.T.b,w.T.y,w.T.h=at; w.mail=lua.eval('{{order="go"}}')
+def still(w,secs=200):
+    n=w.moves; a=(w.T.a,w.T.b,w.T.y,w.T.h); go(w,['resume'],secs); assert w.moves==n and (w.T.a,w.T.b,w.T.y,w.T.h)==a,w.last.state
+    assert 'picked me up' in w.last.state,w.last.state
+def press(w,secs): w.events=lua.eval('{{"key","enter"}}'); w.read=None; go(w,['resume'],secs); w.events=None; w.read=None
+for gps in ('gps=true','gps=nil'):
+    for at in ((0,0,0,0),(0,0,0,2),(30,9,0,1)):
+        w=mine(extra=gps); go(w,['mine','8','20','40','all'],500); assert w.T.y<-10
+        replace(w,at); still(w); still(w) # and again after a restart of the server
+        old=w.moves; press(w,300)
+        if at[0]: assert w.moves==old, 'no chest there: that is not its dock'
+        else: assert w.moves>old and w.T.y<-10 and 'Lost' not in w.last.state, 'told that it is on its dock: works on'
+w=mine(extra='gps=true'); go(w,['mine','8','20','40','all'],500); replace(w,(30,9,0,1)) # to a new dock, facing another way
+w.blocks['30,8,0']=lua.eval('{name="minecraft:chest",fixed=true,size=27,inv={}}'); press(w,300)
+st=lua.execute('return '+w.files['hive.state']); assert (st.home.x,st.home.z,st.home.h)==(30,9,1) and w.moves and w.T.a>20, 'learns where the new dock is'
+for args in (['farm','wheat','1'],['tree','3'],['ranch','sheep','4']):
+    w=world([('diamond_hoe',1),('wheat_seeds',64),('wheat',64),('shears',1),('oak_sapling',8),('dirt',32)],bridge='nil'); w.label='x'; go(w,args,150); assert w.moves
+    go(w,['resume'],50); assert 'picked' not in w.last.state; replace(w); still(w)
+# nothing on board and restarted in place: at the dock, and at any moment on the way
+for cut in range(3,60,4):
+    w=world([],bridge='nil'); w.label='m'; go(w,['mine','8','20','40','all'],cut); go(w,['resume'],20); assert 'picked' not in w.last.state,(cut,w.last.state)
+# the update itself: the version before this one stays on an empty slot 1
+w=world([],bridge='nil'); w.label='m'; w.mail=lua.eval('{}'); go(w,['mine','8','20','40','all'],30)
+w.files['hive.state']=w.files['hive.state'].replace('rest','was'); w.T.sel=1; go(w,['resume'],60); assert 'picked' not in w.last.state,w.last.state
+
 # --- the scout: finds rare ore with a Geo Scanner, digs none of it, and gives its real coordinates
 def blank(**k):
     w=world([('diamond_hoe',1),('wheat_seeds',64),('water_bucket',1),('water_bucket',1),('dirt',32),('torch',16)],bridge='nil',**k); w.mail=lua.eval('{}'); return w
