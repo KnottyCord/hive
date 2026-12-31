@@ -30,15 +30,18 @@
 --                        (only a player can), it lists where every vein is: on its screen, under STATS > RARE and in hive find.
 --                        x y z is its dock (F3), not needed with a GPS. Give it a Geo Scanner of Advanced Peripherals; with a
 --                        Chunk Controller too it keeps its own chunk loaded, and only calls the control room at every stop
+--   hive gps x y z       on a turtle, in a world without GPS: it builds one high above its dock, then goes back to its old job.
+--                        x y z is its dock (F3). It takes 4 computers, 4 wireless or ender modems, a disk drive and a floppy disk,
+--                        or makes them from the storage. The chunk of the dock has to stay loaded
 --   hive find            pocket computer: where every turtle is, with an arrow that leads you there
 --   hive url link         main computer: fetch new versions from this link by itself ("hive url off" stops it)
---   hive gps x y z       GPS host computer (4 needed), its own F3 block coords
+--   hive gps x y z       on a computer: a GPS host (4 needed), its own F3 block coords
 -- Its tunnels are two blocks high, so that a person can walk through them.
 -- The miner only touches the 1x1 column under its dock (in front of it, with a bridge under the dock) until it is [depth] blocks down.
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 54 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 55 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -363,7 +366,7 @@ if job == "find" then
 end
 
 ---------------------------------------------------------------- GPS HOST
-if job == "gps" then
+if job == "gps" and not turtle then
   local x, y, z = tonumber(args[2]), tonumber(args[3]), tonumber(args[4])
   if not (x and y and z) then error("Usage: hive gps x y z", 0) end
   autostart(("gps %d %d %d"):format(x, y, z))
@@ -1450,6 +1453,7 @@ if job == "base" then
           sentAt[a] = os.clock(); rednet.send(a, { code = code }, PROTO)
           if not b.boss then sendAsCrew(a, { code = code }) end
         end
+        if b.nogps then alert("nogps" .. tostring(away[a]), b.name .. " finds no GPS. See its screen") end
         if b.state:sub(1, 1) == "!" then alert(a .. b.state, b.name .. ": " .. b.state:sub(3)) end
         for _, f in ipairs(b.finds or {}) do alert(f, f) end
         for n in pairs(b.seen or {}) do if not ores.seen[n] then ores.seen[n] = true; saveOres() end end
@@ -1544,7 +1548,11 @@ if job == "base" then
           end
         end
         local at
-        for a = 1, #hosts do for b = a + 1, #hosts do for c = b + 1, #hosts do at = at or place(hosts[a], hosts[b], hosts[c]) end end end
+        for a = 1, #hosts do for b = a + 1, #hosts do for c = b + 1, #hosts do at = at or place(hosts[a], hosts[b], hosts[c])
+          for _, p in ipairs(at and hosts or {}) do -- a fourth one settles which of the two it is
+            if at and math.abs(math.sqrt((p[1] - at[1]) ^ 2 + (p[2] - at[2]) ^ 2 + (p[3] - at[3]) ^ 2) - p[4]) > 0.1 then at = nil end
+          end
+        end end end
         if at and not (here and here[1] == at[1] and here[2] == at[2] and here[3] == at[3]) then
           here = at
           local f = fs.open("hive.pos", "w"); f.write(textutils.serialize(at)); f.close()
@@ -1611,8 +1619,13 @@ if job == "scout" then -- a miner that looks instead of digs: same dock, same wa
   if args[3] and not (x and y and z) then error("The position of my dock is three numbers, like 120 253 -340", 0) end
   job, args = "mine", { "mine", tostring(16 * cols), "10", tostring(16 * rows), "all", scout = { rows, cols }, dock = x and { x = math.floor(x), y = math.floor(y), z = math.floor(z) } or nil }
 end
-if job ~= "tree" and job ~= "mine" and job ~= "farm" and job ~= "ranch" and job ~= "tank" and job ~= "resume" and job ~= "none" then
-  print("Usage:\n hive (on a turtle)\n hive base\n hive farm crop [plots]\n hive magic crop [plots]\n hive ranch animal [size] [keep]\n hive tank\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all]\n hive scout chunks [x y z]\n hive gps x y z")
+if job == "gps" then
+  local x, y, z = tonumber(args[2]), tonumber(args[3]), tonumber(args[4])
+  if not (x and y and z) then error("Usage: hive gps x y z  (the F3 position of my dock, like 120 253 -340)", 0) end
+  args = { "gps", dock = { x = math.floor(x), y = math.floor(y), z = math.floor(z) } }
+end
+if job ~= "gps" and job ~= "tree" and job ~= "mine" and job ~= "farm" and job ~= "ranch" and job ~= "tank" and job ~= "resume" and job ~= "none" then
+  print("Usage:\n hive (on a turtle)\n hive base\n hive farm crop [plots]\n hive magic crop [plots]\n hive ranch animal [size] [keep]\n hive tank\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all]\n hive scout chunks [x y z]\n hive gps x y z (builds a GPS, x y z is my dock)")
   return
 end
 if not turtle then error("This job needs a turtle", 0) end
@@ -1688,6 +1701,7 @@ local function panel()
     { "scout", "SCOUT", "finds Allthemodium", "Scout-", "a Geo Scanner, and a Chunk Controller to keep my chunk loaded. Put me in the Mining Dimension" },
     { "ranch", "RANCH", "breeds animals", "Ranch-", "the food of the animals, and a closed pen 2 blocks ahead" },
     { "tank", "TANKER", "brings fuel to the others", "Tanker-", "lava or coal in the chest behind me" },
+    { "gps", "GPS BUILDER", "for a world without GPS", nil, "4 computers, 4 modems (Ender is best), a disk drive, a floppy disk and open sky" },
   }
   local function info(job) for _, j in ipairs(JOB) do if j[1] == job then return j end end end
   local function kind() return store.magic() and "magic" or st.scout and "scout" or st.job end
@@ -1696,7 +1710,8 @@ local function panel()
       storage = st.storage ~= false, animal = "cow", pen = 5, adults = 8, trees = 8, wood = "saplings", width = 16, depth = 20, length = 64, shift = 0, all = false,
       ores = "iron copper coal diamond", far = 3, wide = 3, place = "" }
     if not same then
-      if d.name == "" or d.name:find("^%a+%-%d+$") then d.name = info(job)[4] .. os.getComputerID() end -- a name you chose stays
+      if job == "gps" then d.place = st.dock and ("%d %d %d"):format(st.dock.x, st.dock.y, st.dock.z) or "" -- it keeps its name: this job is only for a while
+      elseif d.name == "" or d.name:find("^%a+%-%d+$") then d.name = info(job)[4] .. os.getComputerID() end -- a name you chose stays
       return d
     end
     d.seeds, d.wood, d.ores, d.animal = st.seeds ~= false, st.wood, st.ores, st.crop
@@ -1708,6 +1723,7 @@ local function panel()
     elseif st.job == "ranch" then d.pen, d.adults = st.size, st.keepers
     elseif st.job == "tree" then d.trees = st.size
     elseif st.scout then d.far, d.wide, d.place = st.scout[1], st.scout[2], st.dock and ("%d %d %d"):format(st.dock.x, st.dock.y, st.dock.z) or ""
+    elseif st.job == "gps" then d.place = ("%d %d %d"):format(st.dock.x, st.dock.y, st.dock.z)
     elseif st.job == "mine" then d.width, d.depth, d.length, d.shift, d.all = st.size, st.depth or -st.level, st.length, st.shift, st.all or false end
     return d
   end
@@ -1719,6 +1735,7 @@ local function panel()
   local function shape(d) -- what cannot change while it works: these are the words of the typed command
     if d.job == "farm" or d.job == "magic" then return { d.rows .. "x" .. d.cols }
     elseif d.job == "scout" then return { d.far .. "x" .. d.wide, table.unpack(words(d.place)) }
+    elseif d.job == "gps" then return words(d.place)
     elseif d.job == "tree" then return { tostring(d.trees) }
     elseif d.job == "ranch" then return { d.animal, tostring(d.pen), tostring(d.adults) }
     elseif d.job == "mine" then return { tostring(d.width), tostring(d.depth), tostring(d.length), "shift", tostring(d.shift), d.all and "all" or nil } end
@@ -1829,6 +1846,7 @@ local function panel()
       for _, line in ipairs(wrap("Give me " .. j[5] .. ".", w - 2)) do head[#head + 1] = line end
       for _, line in ipairs(d.job == "tank" and {} or wrap(d.storage and "An RS Bridge UNDER me lets me get all this from Refined Storage." or "Refined Storage is off for me.", w - 2)) do head[#head + 1] = line end
       if not rednet.isOpen() then head[#head + 1] = "! I have no wireless or ender modem" end
+      if d.job == "gps" and d.place == "" then return { title = "WHERE IS MY DOCK?", head = { "I cannot find that out without a GPS.", "Go back and type it in." }, rows = { button("BACK", close) } } end
       return { title = "BEFORE I START", head = head, rows = { button("START", function() apply(d) end), button("BACK", close) } }
     end)
   end
@@ -1861,10 +1879,12 @@ local function panel()
         add(number("Dig from this far below me", d, "depth", 0, 380))
         add(number("Begin further to the right", d, "shift", -200, 200))
         add(switch("Search", d.all, function(v) d.all = v end, "every height", "best heights"))
-      elseif d.job == "scout" then
-        add(number("Chunks ahead", d, "far", 1, 50))
-        add(number("Chunks to the right", d, "wide", 1, 50))
-        add({ text = "My dock is at", value = d.place == "" and "ask the GPS" or d.place, go = function()
+      elseif d.job == "scout" or d.job == "gps" then
+        if d.job == "scout" then
+          add(number("Chunks ahead", d, "far", 1, 50))
+          add(number("Chunks to the right", d, "wide", 1, 50))
+        end
+        add({ text = "My dock is at", value = d.place == "" and (d.job == "gps" and "type it in" or "ask the GPS") or d.place, go = function()
           write("WHERE IS MY DOCK?", function() return d.place end, function(s)
             local x, y, z = s:match("^%D-(%-?%d+)[%s,/]+(%-?%d+)[%s,/]+(%-?%d+)%s*$")
             d.place = x and x .. " " .. y .. " " .. z or ""
@@ -1941,6 +1961,7 @@ local function panel()
     rows[#rows + 1] = button("SETTINGS", function() settings(draft(kind(), true)) end)
     rows[#rows + 1] = button("PROBLEMS" .. (ui.trouble[1] and " (" .. #ui.trouble .. ")" or ""), problems)
     rows[#rows + 1] = button("BROUGHT HOME", items)
+    if st.nogps and st.job ~= "gps" then rows[#rows + 1] = button("BUILD A GPS HERE", function() settings(draft("gps")) end, colors.lime) end
     rows[#rows + 1] = button("CHANGE JOB", jobs)
     return { title = (os.getComputerLabel() or "") .. "  " .. (info(kind()) or { "", "" })[2], head = head, rows = rows, foot = "Up/Down, Enter.  Hold Ctrl+T: quit" }
   end)
@@ -2035,6 +2056,12 @@ mc:diamond_hoe 1 aa..b..b. a=#c:gems/diamond b=mc:stick
 mc:bucket 1 a.a.a.... a=#c:ingots/iron
 mc:shears 1 .a.a..... a=#c:ingots/iron
 mc:bone_meal 3 a........ a=mc:bone
+mc:paper 3 aaa...... a=mc:sugar_cane
+mc:glass_pane 16 aaaaaa... a=mc:glass
+computercraft:computer_normal 1 ssssrssgs s=mc:stone r=mc:redstone g=mc:glass_pane
+computercraft:wireless_modem_normal 1 sssspssss s=mc:stone p=mc:ender_pearl
+computercraft:disk_drive 1 ssssrssrs s=mc:stone r=mc:redstone
+computercraft:disk 1 prd...... p=mc:paper r=mc:redstone d=#c:dyes
 mc:red_wool 1 ab....... a=mc:red_dye b=mc:white_wool
 ma:infusion_altar 1 gwg.s.sss g=#c:ingots/gold w=mc:red_wool s=mc:stone
 ma:infusion_pedestal 1 gwg.s..s. g=#c:ingots/gold w=mc:red_wool s=mc:stone
@@ -2067,7 +2094,7 @@ ma:earth_agglomeratio 1 ab.cd.... a=mc:short_grass b=mc:gravel c=mc:dirt d=mc:cl
 ma:air_agglomeratio 1 ab.cd.... a=mc:glass_bottle b=mc:gravel c=mc:dirt d=mc:clay_ball
 ma:water_agglomeratio 1 ab.cd.... a=mc:water_bucket b=mc:gravel c=mc:dirt d=mc:clay_ball
 ma:fire_agglomeratio 1 ab.cd.... a=mc:lava_bucket b=mc:gravel c=mc:dirt d=mc:clay_ball
-]]):gmatch("(%S+) (%d) (%S+) ([^\n]+)") do
+]]):gmatch("(%S+) (%d+) (%S+) ([^\n]+)") do
   local parts = {}
   for key, what in rest:gmatch("(%S)=(%S+)") do parts[key] = what end
   RECIPES[name] = { makes = tonumber(makes), grid = grid, parts = parts }
@@ -2145,7 +2172,7 @@ else
     if word == "shift" then shift = tonumber(args[i + 1]) or error("Usage: shift needs a number, like shift 14", 0) end
   end
   local depth = job == "mine" and math.max(0, tonumber(args[3]) or 20) or 0
-  st = { job = job, crop = crop, crops = crops, keepers = keep, plots = plots, size = size, level = job == "tank" and 3 or -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = "home", finds = {},
+  st = { job = job, crop = crop, crops = crops, keepers = keep, plots = plots, size = size, level = job == "tank" and 3 or -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = job == "gps" and "go" or "home", finds = {},
     scout = args.scout, dock = args.dock }
   if setup then
     local old
@@ -2159,13 +2186,19 @@ else
     for k, v in pairs(setup.set) do st[k] = v end
     st.order, st.edit = setup.order, { n = math.random(1, 1e9), set = setup.set }
   elseif job == "none" then st.size = 1 end
+  local f = job == "gps" and fs.open(STATE, "r")
+  if f then -- only for a while: what we were doing goes on afterwards
+    local old = textutils.unserialize(f.readAll()); f.close()
+    if type(old) == "table" and old.job == "gps" then old = old.after end
+    if type(old) == "table" and old.job ~= "none" then st.after = old; if st.storage == nil then st.storage = old.storage end end
+  end
   if not os.getComputerLabel() then
-    os.setComputerLabel((({ none = "Turtle-", tree = "Lumber-", farm = args.magic and "Magic-" or "Farm-", ranch = "Ranch-", tank = "Tanker-" })[job] or st.scout and "Scout-" or "Miner-") .. os.getComputerID())
+    os.setComputerLabel((({ none = "Turtle-", tree = "Lumber-", farm = args.magic and "Magic-" or "Farm-", ranch = "Ranch-", tank = "Tanker-", gps = "Turtle-" })[job] or st.scout and "Scout-" or "Miner-") .. os.getComputerID())
   end
 end
 
 -- A scout with a Chunk Controller keeps that on its left for good, and changes tools on its right: pickaxe, scanner, modem
-st.chunky = st.scout and (peripheral.find("chunky") ~= nil or equipFrom("^advancedperipherals:chunk_controller$", "equipLeft")) or nil
+st.chunky = (st.scout or st.after and st.after.scout) and (peripheral.find("chunky") ~= nil or equipFrom("^advancedperipherals:chunk_controller$", "equipLeft")) or nil
 if not peripheral.find("modem") then equipFrom("^computercraft:wireless_modem", st.chunky and "equipRight" or "equipLeft") end
 if not st.chunky then equipFrom("^minecraft:diamond_pickaxe$", peripheral.hasType("right", "modem") and "equipLeft" or "equipRight") end
 openModem() -- without a modem it works too, but without the control room
@@ -2267,7 +2300,7 @@ local function move(d, tries) -- digs its way; returns false and a reason when i
       local _, b = turtle["inspect" .. SFX[d]]()
       why = b.name or "?"
       if b.name and isRare(b) then note(b, d); return false, why end
-      if st.job == "ranch" or st.job == "tank" and not why:find("leaves") then return false, why end -- these two never dig, except leaves
+      if st.job == "ranch" or (st.job == "tank" or st.job == "gps") and not why:find("leaves") then return false, why end -- these never dig, except leaves
       if b.name and protected(b, d) then sleep(1) -- maybe another turtle passing by
       elseif not dig(d, b) then return false, why end
     else
@@ -2407,6 +2440,7 @@ local each, toss
 local function goHome() -- sideways travel only happens at st.level, never up near the base
   if st.job == "mine" and st.y < 0 then toss() end
   if st.job == "tank" then fly(0, 0, 0); return face(0) end
+  if st.job == "gps" then around(0, 0, 0); return face(0) end
   local field = st.job == "farm" or st.job == "ranch"
   if field and (st.a > 1 or st.b ~= 0) then -- fly over the crops or animals; the way down is the block before the field
     goY(st.job == "ranch" and 2 or 1); goA(1); goB(0)
@@ -2762,6 +2796,13 @@ function store.wants() -- what this job likes to have on board
     local any = false
     each(function(n) any = any or goodSapling(n) end)
     if not any then want("minecraft:oak_sapling", 8) end
+  elseif st.job == "gps" then
+    local ender, plain_, n = "computercraft:wireless_modem_advanced", "computercraft:wireless_modem_normal", 4 - (st.built or 0) - (st.mid and 1 or 0)
+    want("computercraft:computer_normal", n - count("computercraft:computer_advanced"))
+    local own = st.chunky and held ~= "modem" and 1 or 0 -- in our pocket at the moment
+    if count(ender) + select(2, store.stock(ender)) >= n + own then want(ender, n + own) else want(plain_, n + own - count(ender)) end
+    if not st.mid then want("computercraft:disk_drive", 1); want("computercraft:disk", 1) end
+    if held ~= "pickaxe" then want("minecraft:diamond_pickaxe", 1) end
   elseif st.scout then
     if held ~= "scanner" then want("advancedperipherals:geo_scanner", 1) end
     if held ~= "pickaxe" then want("minecraft:diamond_pickaxe", 1) end
@@ -2855,7 +2896,7 @@ local function measure() -- for the wall: only possible while we stand on the do
   if st.job ~= "tank" then st.top = fuelChest() and select(2, contents("top")) or 0 end
 end
 local function reach() -- steps to the far end of the work
-  return st.scout and st.length + st.size + 250 or st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or st.job == "farm" and 45 * st.size + 60 or st.job == "ranch" and 7 * st.size * st.size + 60 or 0
+  return st.job == "gps" and 400 or st.scout and st.length + st.size + 250 or st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or st.job == "farm" and 45 * st.size + 60 or st.job == "ranch" and 7 * st.size * st.size + 60 or 0
 end
 local function hungry() -- should a tanker come by?
   if st.job == "tank" or st.linked or fuel() == math.huge then return false end -- linked: it fuels itself from the storage
@@ -2970,9 +3011,14 @@ local function service() -- at the dock: unload and refuel
   face(2)
   if not waitForChest() then return end
   local kept, keptLogs, keptBlocks, keptBuckets
-  local stacks, extra, stored = {}, {}, select(3, contents("front"))
+  local stacks, extra, stored, others = {}, {}, select(3, contents("front")), 0
   local function supply(n) -- what a farm or ranch turtle needs to keep on board
     stacks[n] = (stacks[n] or 0) + 1
+    if st.job == "gps" then
+      if n:find("^computercraft:") or n:find("^advancedperipherals:") or n:find("pickaxe") then return true end
+      others = others + 1
+      return others <= 5 -- what the old job had on board, as far as there is room
+    end
     if store.kit(n) then return stacks[n] <= 1 end
     if st.job == "ranch" then return n == "minecraft:shears" or n == "minecraft:" .. FOOD[st.crop] and stacks[n] <= 4 end
     local plots = plotsWith(n)
@@ -2982,7 +3028,7 @@ local function service() -- at the dock: unload and refuel
   st.out = false
   each(function(n)
     if not kept and (st.job == "tree" and goodSapling(n) or st.job == "mine" and JUNK[n]) then kept = true; return end
-    if (st.job == "farm" or st.job == "ranch") and supply(n) then return end
+    if (st.job == "farm" or st.job == "ranch" or st.job == "gps") and supply(n) then return end
     if st.scout and (n:find("^computercraft:") or n:find("^advancedperipherals:") or n == "minecraft:diamond_pickaxe") then return end -- its tools
     if st.job == "farm" and st.seeds == false and n:find("^minecraft:.*_seeds$") and (stored[n] or 0) >= 128 then
       extra[#extra + 1] = turtle.getSelectedSlot(); return -- two stacks in the chest are plenty
@@ -3001,10 +3047,10 @@ local function service() -- at the dock: unload and refuel
   face(0)
   for _, s in ipairs(extra) do turtle.select(s); turtle.drop() end
   turtle.select(1)
-  if st.job == "farm" and (st.short ~= false or not st.pond and count("minecraft:water_bucket") < 2) or st.job == "ranch" and count("minecraft:" .. FOOD[st.crop]) < 64 then -- supplies may wait in either chest
+  if st.job == "farm" and (st.short ~= false or not st.pond and count("minecraft:water_bucket") < 2) or st.job == "ranch" and count("minecraft:" .. FOOD[st.crop]) < 64 or st.job == "gps" then -- supplies may wait in either chest
     local function pull(suck, drop)
       for _ = 1, 15 do if not hasRoom() or not suck() then break end end
-      stacks = {}
+      stacks, others = {}, 0
       each(function(n) if not supply(n) then drop() end end)
     end
     if hasTop() then pull(turtle.suckUp, turtle.dropUp) end
@@ -3935,9 +3981,10 @@ function atDock()
   end
 end
 function findHome() -- on the dock: learn the real coordinates as soon as there is a GPS
-  if st.home or st.dock then return end
+  if st.home and not st.dock or st.job == "gps" then return end
   local p = locate()
-  if not p then return end
+  st.nogps = not p and rednet.isOpen() or nil -- somebody could build one: see JOBS.gps
+  if not p or st.dock then return end
   if st.job == "tank" then for _ = 1, 3 do if not move("up", 3) then break end end -- clear of walls, if there is room
   else goY(st.level) end -- the heading takes a step sideways, so miners do that underground
   local under = locate()
@@ -4013,6 +4060,7 @@ end
 function findPlace()
   settle()
   if st.a == 0 and st.b == 0 and st.y == 0 and atDock() then return true end
+  if st.job == "gps" then return true end -- ponytail: trusts settle(). It digs nothing, so the worst that a wrong turn does is a call for help
   if not st.home or st.dock then return peripheral.hasType("back", "inventory") and atDock() or searchHome() end
   if st.job == "mine" then -- any height between the tunnel and the ceiling will do; the tunnel itself may be out of reach
     local ceil = -(st.depth or -st.level)
@@ -4035,6 +4083,139 @@ function findPlace()
   st.h = (h - st.home.h) % 4; save()
   return true
 end
+end
+
+-- A GPS for a world that has none: four computers with modems, high above the dock and all in its chunk, so that one loaded
+-- chunk is enough. Each one starts from a floppy disk that writes its position into it. Seen from the side:
+--   modem      <- turtle, second
+--   computer   <- turtle, first; and last, to switch it on
+--   disk drive <- turtle, third; taken along again afterwards
+function JOBS.gps()
+  local MODEM, x0, y0, z0 = "^computercraft:wireless_modem", st.dock.x, st.dock.y, st.dock.z
+  local function find(pattern)
+    local first, n = nil, 0
+    for s = 1, 16 do
+      local i = turtle.getItemDetail(s)
+      if i and i.name:find(pattern) then first, n = first or s, n + i.count end
+    end
+    if first then turtle.select(first) end
+    return n
+  end
+  local function put(pattern, what) -- in front of us, unless it is there already
+    local ok, b = turtle.inspect()
+    if ok and b.name:find(pattern) then return b end
+    if find(pattern) == 0 then error("I need " .. what .. " for the GPS", 0) end
+    if not turtle.place() then error("Cannot place " .. what .. ", is this land protected?", 0) end
+    sleep(0.5)
+    ok, b = turtle.inspect()
+    return ok and b or {}
+  end
+  local function world(a, b, y)
+    local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
+    return x0 + a * f[1] + b * s[1], y0 + y, z0 + a * f[2] + b * s[2]
+  end
+  local function answers(x, y, z) -- does this one host answer?
+    ui.call()
+    local GPS, modem = 65534, peripheral.find("modem", function(_, m) return m.isWireless() end)
+    if not modem then error("I need a modem myself too", 0) end
+    for _ = 1, 8 do
+      modem.open(GPS); modem.transmit(GPS, GPS, "PING")
+      local timer = os.startTimer(2)
+      while true do
+        local ev, id, channel, _, m, far = os.pullEvent()
+        if ev == "timer" and id == timer then break end
+        if ev == "modem_message" and channel == GPS and far and type(m) == "table" and m[1] == x and m[2] == y and m[3] == z then return true end
+      end
+    end
+    return false
+  end
+
+  st.built = st.built or 0
+  if st.built == 0 and not st.mid then
+    if locate() then st.built = 4
+    else
+      local need = {}
+      local function want(pattern, n, what) n = n - find(pattern); if n > 0 then need[#need + 1] = n .. " " .. what end end
+      want("^computercraft:computer_", 4, "computers")
+      want(MODEM, 4 + (st.chunky and held ~= "modem" and 1 or 0), "modems")
+      want("^computercraft:disk_drive$", 1, "disk drive"); want("^computercraft:disk$", 1, "floppy disk")
+      if held ~= "pickaxe" then want("^minecraft:diamond_pickaxe$", 1, "diamond pickaxe") end
+      if need[1] then say("! To build a GPS I need " .. table.concat(need, ", ")); sleep(10); return end
+      if not st.tall then
+        say("Climbing, to build a GPS")
+        find(MODEM) -- normal modems reach further the higher they hang, ender modems reach everywhere
+        local ender = find("^computercraft:wireless_modem_advanced$") >= 4
+        local top = math.max(8, ender and 0 or 280 - y0)
+        check(2 * top + 200)
+        around(1, 0, 0)
+        while st.y < top + 7 and move("up", 3) do end
+        if st.y < 10 and not pcall(rise, 10) then error("I need open sky above my dock to build a GPS", 0) end
+        st.tall = math.min(top, st.y - 7); save()
+      end
+    end
+  end
+  local sx, sz = x0 % 16 < 8 and 6 or -6, z0 % 16 < 8 and 6 or -6 -- stay in the chunk of the dock
+  while st.built < 4 do
+    check()
+    local n = st.built + 1
+    say(("Building GPS host %d/4"):format(n))
+    local o = ({ { 0, 0, 0 }, { sx, 0, 0 }, { 0, 0, sz }, { sx, 6, sz } })[n]
+    local a, b, y = 0, 0, st.tall + o[2]
+    if st.home then
+      local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
+      a, b = o[1] * f[1] + o[3] * f[2], o[1] * s[1] + o[3] * s[2]
+    end
+    around(a + 1, b, y); face(2)
+    st.mid = true; save()
+    local c = put("^computercraft:computer_", "a computer")
+    if not st.home then -- its screen faces us, and the game says which way that is
+      local h = c.state and ({ east = 0, south = 1, west = 2, north = 3 })[c.state.facing]
+      if not h then error("Cannot see which way the computer looks", 0) end
+      st.home = { x = x0, y = y0, z = z0, h = h }; st.y0 = y0; save()
+    end
+    local x, up, z = world(a, b, y)
+    must("up"); put(MODEM, "a modem")
+    must("down"); must("down"); put("^computercraft:disk_drive$", "a disk drive")
+    if not peripheral.call("front", "isDiskPresent") then
+      if find("^computercraft:disk$") == 0 or not turtle.drop(1) then error("I need a floppy disk for the GPS", 0) end
+    end
+    local disk
+    for _ = 1, 20 do disk = peripheral.call("front", "getMountPath"); if disk then break end sleep(0.25) end
+    if not disk then error("The floppy disk does not work", 0) end
+    local run = ("shell.run('gps host %d %d %d')"):format(x, up, z)
+    fs.delete(disk .. "/startup"); fs.delete(disk .. "/startup.lua")
+    local f = fs.open(disk .. "/startup.lua", "w")
+    if not f then error("Cannot write on the floppy disk", 0) end
+    f.write("if turtle then shell.run('/startup.lua') return end\n") -- we start from this disk too, if the server restarts just now
+    f.write(("fs.delete('/startup')\nlocal f = fs.open('/startup.lua', 'w') f.write(%q) f.close()\nos.setComputerLabel('GPS %d')\n%s\n"):format(run, n, run))
+    f.close()
+    must("up")
+    peripheral.call("front", peripheral.call("front", "isOn") and "reboot" or "turnOn")
+    if not answers(x, up, z) then error(("GPS computer %d does not answer"):format(n), 0) end
+    must("down")
+    if not tool("pickaxe") then error("I need my diamond pickaxe to take the disk drive along", 0) end
+    turtle.select(1); turtle.suck(); turtle.dig()
+    if turtle.detect() then error("Cannot take the disk drive along", 0) end
+    st.built, st.mid = n, nil; save()
+  end
+  if st.home and (st.a ~= 0 or st.b ~= 0 or st.y ~= 0) then -- does it all fit together?
+    ui.call()
+    local x, y, z = world(st.a, st.b, st.y)
+    local p = locate() or locate() or locate()
+    if not p or p.x ~= x or p.y ~= y or p.z ~= z then error("The GPS is built, but it gives " .. (p and "a wrong place" or "no signal"), 0) end
+  end
+  say("GPS works, coming home")
+  goHome(); service()
+  local old = st.after
+  if old then -- back to the old job
+    old.home, old.y0 = st.home or old.home, st.home and st.home.y or old.y0
+    old.a, old.b, old.y, old.h, old.op, old.real, old.nogps = 0, 0, 0, 0, nil, nil, nil
+    for k in pairs(st) do st[k] = nil end
+    for k, v in pairs(old) do st[k] = v end
+    save(); os.reboot()
+  end
+  st.order = "home"; save()
+  return "Done: GPS works. Choose my next job"
 end
 
 -- We obey the first control room that talks to us, until a job is typed in by hand again.
@@ -4112,11 +4293,12 @@ local function radio()
       if st.scout then rare = {}; for i, v in ipairs(ui.rare) do rare[i] = { v.x, v.y, v.z, v.n, v.name } end end
       rednet.broadcast({ run = RUN, pos = pos, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
-        rare = rare, quiet = st.chunky and 300 or nil, ores = st.job == "mine" and not st.scout and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
+        rare = rare, nogps = st.nogps, quiet = st.chunky and 300 or nil, ores = st.job == "mine" and not st.scout and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
         job = st.job, box = st.box, need = hungry() or nil, storage = st.storage ~= false, linked = st.linked, home = st.home,
         crops = st.crops, grow = st.grow, pond = st.job == "farm" and (st.pond and "endless" or st.leak or count("minecraft:water_bucket") .. " of 2 buckets") or nil, cols = st.plots and st.plots[2], seeds = st.job == "farm" and st.seeds ~= false or nil,
         wood = st.job == "tree" and st.wood or nil, boss = st.base, refused = refused, edit = st.edit }, PROTO)
       ui.heard = true
+      if turns == 60 and st.edit then ui.complain("The control room does not answer. If it is in another world, its computer needs an Ender Modem") end
       local stop = os.clock() + 2
       while os.clock() < stop do
         local from, m = rednet.receive(PROTO, math.max(0.05, stop - os.clock()))
@@ -4160,7 +4342,7 @@ local function work()
     end
   else
     while not atDock() do say("! Place a chest behind me"); sleep(3); if type(pending) == "table" then install() end end
-    if fs.exists("hive.soil") and not (setup and setup.same) then fs.delete("hive.soil") end -- another field
+    if fs.exists("hive.soil") and not (setup and setup.same or st.job == "gps") then fs.delete("hive.soil") end -- another field
     local ok, why = guard(findHome)
     if not ok then ui.complain(tostring(why)) end
     save(); autostart("resume")

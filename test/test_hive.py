@@ -11,7 +11,7 @@ assert n<=200,'the game would refuse this file'
 RECS='(function() '+open(H+'recipes.lua').read()+' end)()'
 lua=lua52.LuaRuntime(unpack_returned_tuples=True)
 def q(s): return json.dumps(s)
-TAGS={'c:ingots/iron':['minecraft:iron_ingot'],'c:ingots/gold':['minecraft:gold_ingot'],'c:gems/diamond':['minecraft:diamond'],'c:stones':['minecraft:stone'],
+TAGS={'c:dyes':['minecraft:red_dye'],'c:ingots/iron':['minecraft:iron_ingot'],'c:ingots/gold':['minecraft:gold_ingot'],'c:gems/diamond':['minecraft:diamond'],'c:stones':['minecraft:stone'],
  'minecraft:planks':['minecraft:oak_planks'],'minecraft:wool':['minecraft:red_wool','minecraft:white_wool'],'c:dusts/redstone':['minecraft:redstone'],
  'mysticalagriculture:infusion_crystals':['mysticalagriculture:infusion_crystal','mysticalagriculture:master_infusion_crystal'],'c:storage_blocks/diamond':['minecraft:diamond_block'],'minecraft:logs':['minecraft:oak_log'],'c:storage_blocks/bronze':['alltheores:bronze_block']}
 tags='{%s}'%','.join('[%s]={%s}'%(q(k),','.join('[%s]=true'%q(x) for x in v)) for k,v in TAGS.items())
@@ -241,6 +241,77 @@ w=world([('wheat',64),('shears',1)],bridge='nil'); w.mail=lua.eval('{{order="go"
 for x,y,z in [(1,0,0),(0,1,0),(0,-1,0)]: w.blocks['%d,%d,%d'%(x,y,z)]=lua.eval('{name="minecraft:bedrock",fixed=true}')
 go(w,['ranch','sheep','4'],200); shot(w,'stuck'); assert 'TRY AGAIN' in scr(w) and 'PROBLEMS (' in scr(w)
 
+# --- a GPS where there is none: built by a turtle that then goes back to its old job
+KIT=[('computercraft:computer_normal',4),('computercraft:wireless_modem_advanced',4),('computercraft:disk_drive',1),('computercraft:disk',1)]
+def dark(dock,turned,kit=KIT,extra='',inv=(),**k):
+    w=world(list(inv),chest=kit,fuel=[('coal',64)]*4,bridge=k.pop('bridge','nil'),extra='mining=%d,turned=%d,dock={%d,%d,%d},%s'%(dock[1],turned,*dock,extra),**k); w.label='g'; return w
+def state(w): return lua.execute('return '+w.files['hive.state'])
+G4=lambda w:[tuple(h[i] for i in (4,5,6)) for h in w.hosts.values()]
+def built(w,dock):
+    P=G4(w); assert len(P)==4,(P,w.last.state)
+    assert len({(x//16,z//16) for x,y,z in P}|{(dock[0]//16,dock[2]//16)})==1,'all in the chunk of the dock'
+    assert not any(b and 'disk_drive' in b.name for b in w.blocks.values()),'the disk drive comes along again'
+    assert (w.T.a,w.T.b,w.T.y,w.T.h)==(0,0,0,0),(w.T.a,w.T.b,w.T.y,w.T.h,w.last.state)
+    have=[i.name for i in w.T.inv.values()]+[i.name for i in w.blocks['-1,0,0'].inv.values() if not isinstance(i,int)]; assert 'computercraft:disk' in have and 'computercraft:disk_drive' in have,have
+over=lua.eval('function(s) return s.last ~= nil and (s.last.state:find("^Done") ~= nil or s.last.state == "Docked" and next(s.hosts) ~= nil and s.last.order == "home" and s.files["hive.state"]:find("built..=4") ~= nil) end')
+def through(w,args,secs=6000): # until it has nothing left to do, over restarts
+    for _ in range(8):
+        r=go(w,args,secs,over); args=['resume']
+        if r!='reboot': return r
+for turned in range(4):
+    d=(-37+9*turned,253,1000+5*turned); w=dark(d,turned); assert through(w,['gps',*map(str,d)])=='stop',w.last.state; built(w,d)
+    if turned==0: print('GPS:',round(w.clock/60),'min',w.moves,'moves')
+# power cuts at any moment
+for seed in range(20):
+    random.seed(seed); d=(rx:=random.randint(-99,99),253,random.randint(-99,99)); w=dark(d,seed%4); go(w,['gps',*map(str,d)],random.randint(3,250))
+    for _ in range(4): go(w,['resume'],random.randint(3,120))
+    assert through(w,['resume'])=='stop',(seed,w.last.state); built(w,d)
+# normal modems hang as high as the world allows; things in the way are never dug
+d=(8,253,8)
+for limit,high in ((66,286),(20,272)):
+    w=dark(d,0,kit=[(n.replace('advanced','normal'),c) for n,c in KIT],extra='limit=%d'%limit); through(w,['gps','8','253','8']); built(w,d); assert max(p[1] for p in G4(w))==high,G4(w)
+w=dark(d,1)
+for a in range(-3,4):
+    for b in range(-3,4): w.blocks['%d,%d,9'%(a,b)]=lua.eval('{name="minecraft:glass",fixed=true}')
+through(w,['gps','8','253','8']); built(w,d)
+w=dark(d,1)
+for a in range(-60,61):
+    for b in range(-60,61): w.blocks['%d,%d,5'%(a,b)]=lua.eval('{name="minecraft:glass",fixed=true}')
+go(w,['gps','8','253','8'],9000,lua.eval('function(s) return s.last and s.last.state:find("open sky") ~= nil end')); assert 'open sky' in w.last.state,w.last.state
+w=dark(d,0,extra='dead=true'); go(w,['gps','8','253','8'],1500); assert 'does not answer' in w.last.state,w.last.state
+w.dead=False; through(w,['resume']); built(w,d) # tries again when it is told to, or after a restart
+w=dark(d,0,kit=KIT[1:]); go(w,['gps','8','253','8'],100); assert '4 computers' in w.last.state,w.last.state
+# all parts from raw materials in the storage
+RAW={'stone':400,'redstone':100,'glass':64,'sugar_cane':64,'ender_pearl':64,'red_dye':64,'crafting_table':1,'lava_bucket':20}
+w=dark(d,0,kit=[],bridge='{0,0,-1}',net=RAW); through(w,['gps','8','253','8']); P=G4(w); assert len(P)==4 and w.T.right=='minecraft:diamond_pickaxe',w.last.state
+# a miner without GPS offers it on its screen, builds it, and goes on where it was
+w=dark(d,2,inv=[('bucket',1)]); go(w,['mine','8','20','40','all'],700); assert w.last.nogps and w.T.y<-10; shot(w,'no gps')
+assert home(w); before=state(w); w.mail=lua.eval('{}')
+evs=['>BUILD A GPS','enter','enter']+["'"+c for c in '8 253 8']+['enter']
+pick(w,['resume'],evs); shot(w,'gps settings'); assert '8 253 8' in scr(w)
+pick(w,['resume'],evs+['>NEXT','enter']); shot(w,'gps start'); assert 'BEFORE I START' in scr(w) and '>START' in scr(w)
+assert pick(w,['resume'],['>BUILD A GPS','enter','>NEXT','enter'])=='time' and 'WHERE IS MY DOCK' in scr(w)
+assert pick(w,['resume'],evs+['>NEXT','enter','>START','enter'],600)=='reboot'
+assert go(w,['setup'],6000)=='reboot'; st=state(w); assert (st.job,st.next,st.size,st.depth,st.order)==('mine',before.next,8,20,'home') and st.home.x==8 and st.home.z==8 and w.label=='g',w.files['hive.state']
+built(w,d); w.mail=lua.eval('{{order="go"}}'); go(w,['resume'],900); assert w.T.y<-10 and not w.last.nogps and w.last.pos.y<240,w.last.state
+assert 'bucket' in str([i.name for i in w.T.inv.values()]), 'kept its bucket'
+# a scout keeps its chunk loaded meanwhile, and has its tools again afterwards
+w,v=field(1,1,(8,253,8),1)
+w.dock=lua.eval('{8,253,8}'); go(w,['scout','1','8','253','8'],30); n=0
+for k,(i,c) in enumerate(KIT): w.blocks['-1,0,0'].inv[k+1]=lua.table_from({'name':i,'count':c})
+w.mail=lua.eval('{{order="home"}}'); go(w,['resume'],600); w.mail=lua.eval('{}')
+assert go(w,['gps','8','253','8'],6000)=='reboot',w.last.state; assert w.T.left.endswith('controller') and len(G4(w))==4
+w.mail=lua.eval('{{order="go"}}'); go(w,['resume'],9000,ended); right(w,v)
+# the control room says so once, for every world
+N=lambda i,no:'{"rednet_message",%d,{state="Tunnel 1/9",name="Miner-%d",job="mine",fuel=5,version=1,order="go",boss=7,nogps=%s},"hive"}'%(i,i,no)
+w=blank(); w.wide=51; w.files['hive.lua']='x'
+w.events=lua.eval('{%s}'%','.join([N(5,'nil'),N(3,'true'),N(4,'true'),'{"timer",0}','{"mouse_click",1,36,2}','{"timer",0}'])); go(w,['base'],4)
+t='\n'.join((w.screen[i] or '') for i in range(1,20)); assert t.count('finds no GPS. See its screen')==1 and 'Miner-3' in t,t
+# nobody at home hears it: that is said among its problems
+w=blank(); w.mail=lua.eval('{}'); go(w,[],3)
+w.files['hive.setup']='{args={"tank"},set={storage=true},order="go"}'; go(w,['setup'],200); assert 'Ender Modem' in w.files['hive.log'],w.files['hive.log']
+print('GPS ok')
+
 # the update itself, from version 47 at work
 import subprocess
 v47=subprocess.run(['git','-C',H,'show','c3dc36a:hive.lua'],capture_output=True,text=True).stdout
@@ -315,8 +386,8 @@ assert shown(crowd([W(1)]*2,wall=(51,19),secs=12))==R(3,6) and shown(crowd([T(30
 assert shown(crowd([W(1)]*2,wall=(51,19),secs=74))==R(5,8)
 w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(5,14)
 
-# the control room installs this version by itself, once: from 48 (49 never started in the game) 50, 52 and 53
-for old in ['ac1a57d','fa8a092','57612b2','8dbddc6']:
+# the control room installs this version by itself, once: from 48 (49 never started in the game) 50, 52, 53 and 54
+for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb']:
     was=subprocess.run(['git','-C',H,'show',old+':hive.lua'],capture_output=True,text=True).stdout
     if not was: continue
     w=blank(); w.wide=51; w.code=was; w.web=code; w.files=lua.eval('{["hive.url"]="http://x",["hive.lua"]="x"}')
@@ -388,4 +459,5 @@ if True: # each button lets us know where it is
 w=world([],net=NET,extra='gps=true'); go(w,['magic','inferium','1'],3000); assert planted(w,M+'inferium_crop')>60
 w.mail=lua.eval('{{crops="%s"}}'%SEED('iron')); go(w,['resume'],7000); assert planted(w,M+'iron_crop')>60,planted(w,M+'iron_crop')
 w=blank(); go(w,['farm','wheat','10x10'],5); assert lua.execute('return '+w.files['hive.state']).size==100
+
 print('ok')
