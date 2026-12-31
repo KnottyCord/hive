@@ -352,7 +352,7 @@ local function on(side)
   local v = get(a, b, y)
   if v and v.name:find("^computercraft:computer") then local go = function() boot(a, b, y) end return "computer", { turnOn = go, reboot = go, isOn = function() return v.on == true end } end
   if v and v.name == "computercraft:disk_drive" then return "drive", { isDiskPresent = function() return v.inv[1] ~= nil end, getMountPath = function() return v.inv[1] and "disk" end } end
-  if v and v.lava then return "fluid_storage", {} end
+  if v and v.lava then return "fluid_storage", { tanks = function() return { { name = v.fluid or "minecraft:lava", amount = v.lava } } end } end
   if v and v.inv then return "inventory", { list = function() pause(0.05); local o = {}; for s = 1, v.size do if v.inv[s] then o[s] = { name = v.inv[s].name, count = v.inv[s].count } end end return o end, size = function() return v.size end } end
 end
 local peripheral = {}
