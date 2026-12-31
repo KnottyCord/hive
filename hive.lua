@@ -49,7 +49,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1] or pocket and "find"
-local BUILD = 64 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 65 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -619,9 +619,12 @@ if job == "base" then
     if ores.mute then return end
     for _, s in ipairs({ peripheral.find("speaker") }) do pcall(s.playNote, "bell", 3, pitch) end
   end
-  local function alert(key, text)
-    if seen[key] then return end
-    seen[key] = true
+  local function alert(key, text, hold, wait) -- once; again only after it was gone for hold seconds, and not before it lasted for wait seconds
+    local now, s = os.clock(), seen[key]
+    if not s or now - s.last > (hold or math.huge) then s = { first = now }; seen[key] = s end
+    s.last = now
+    if s.rung or now - s.first < (wait or 0) then return end
+    s.rung = true
     table.insert(alerts, 1, { at = os.date("%H:%M"), text = text })
     alerts[31] = nil
     chime(18)
@@ -1558,7 +1561,9 @@ if job == "base" then
           if os.clock() - twins[a].at > 30 then twins[a] = nil
           else b.name, b.state = "ID " .. a, "! " .. twins[a].text .. ", replace one" end
         end
-        if before and before.state:sub(1, 1) == "!" and b.state:sub(1, 1) ~= "!" then seen[a .. before.state] = nil end -- solved: may be reported again
+        local was = before and before.state:sub(1, 1) == "!" and before.state:gsub("%d+", "#")
+        if b.state:sub(1, 1) == "!" then b.since = was and before.since or b.at
+        elseif was and b.at - (before.since or b.at) > 180 then seen[a .. was] = nil end -- it really stood still and was helped: may be reported again. Short notes come back every round
         crew[a] = b
         follow(a, b)
         if b.got then count(a, b.got) end
@@ -1595,7 +1600,11 @@ if job == "base" then
           if not b.boss then sendAsCrew(a, { code = code }) end
         end
         if b.nogps then alert("nogps" .. tostring(away[a]), b.name .. " finds no GPS. See its screen") end
-        if b.state:sub(1, 1) == "!" then alert(a .. b.state, b.name .. ": " .. b.state:sub(3)) end
+        if b.state:sub(1, 1) == "!" then
+          local wait = 0 -- these mostly solve themselves: a tanker comes, the other turtle moves on, the GPS wakes up
+          for _, t in ipairs({ "Needs fuel", "Blocked by", "No GPS signal", "Storage chest is full" }) do if b.state:find(t, 3, true) == 3 then wait = 90 end end
+          alert(a .. b.state:gsub("%d+", "#"), b.name .. ": " .. b.state:sub(3), 1200, wait)
+        end
         for _, f in ipairs(b.finds or {}) do alert(f, f) end
         for n in pairs(b.seen or {}) do if not ores.seen[n] then ores.seen[n] = true; saveOres() end end
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.ask == "where" then -- hive find
@@ -3011,6 +3020,7 @@ function store.wants() -- what this job likes to have on board
     local any = false
     each(function(n) any = any or goodSapling(n) end)
     if not any then want("minecraft:oak_sapling", 8) end
+    if st.bare then want("minecraft:cobblestone", 8) end
   elseif st.job == "gps" then
     local ender, plain_, n = "computercraft:wireless_modem_advanced", "computercraft:wireless_modem_normal", 4 - (st.built or 0) - (st.mid and 1 or 0)
     want("computercraft:computer_normal", n - count("computercraft:computer_advanced"))
@@ -3283,7 +3293,10 @@ local function service() -- at the dock: unload and refuel
     if st.job == "tree" and not keptBlocks and roofBlock(n) then keptBlocks = true; return end
     if st.job == "tree" and not keptLogs and fuel() < 1500 and n:find("_log$") then keptLogs = true; return end -- spare fuel, only when it runs low
     local had = turtle.getItemCount()
-    while turtle.getItemCount() > 0 and not pending and not turtle.drop() do store.collect("front"); say("! Storage chest is full"); sleep(5) end
+    while turtle.getItemCount() > 0 and not pending and not turtle.drop() do
+      store.collect("front")
+      if not turtle.drop() then say("! Storage chest is full"); sleep(5) end
+    end
     if n:find("_log$") or st.job == "farm" or st.job == "ranch" or (st.job == "mine" and not JUNK[n] and not n:find("^computercraft:") and not n:find("^advancedperipherals:")) then
       local short = n:gsub("^.*:", ""):gsub("_", " ")
       st.got[short] = (st.got[short] or 0) + had - turtle.getItemCount(); save()
@@ -3735,19 +3748,21 @@ function JOBS.tree() -- lane straight ahead, one tree every 5 blocks on the righ
   -- Oak: a block 8 above the sapling still lets every normal oak grow, but clips a big one to a plain
   -- trunk. Other saplings get no roof, since it would only slow them down.
   local ROOF = 8
+  local function block() local slot; each(function(n, s) if roofBlock(n) then slot = slot or s end end); return slot end
   local function roof(i, sapling) -- from the lane, facing the spot; ends in the same place
     local want = sapling:gsub("^.*:", "") == "oak_sapling"
     if (st.roof[i] or false) == want then return true end
-    local slot
-    each(function(n, s) if roofBlock(n) then slot = slot or s end end)
-    if want and not slot then return false end
-    goY(ROOF); face(1)
+    goY(ROOF); face(1) -- look first: mostly it is still there, and then no block is needed
     local ok, b = turtle.inspect()
-    if want and not ok then turtle.select(slot); turtle.place(); ui.rest()
+    local there = ok and not tag(b, "leaves")
+    local slot = want and not there and block()
+    if slot then
+      if ok then turtle.dig() end
+      turtle.select(slot); there = turtle.place(); ui.rest()
     elseif not want and ok and JUNK[b.name] then turtle.dig() end
-    st.roof[i] = want
+    if not want or there then st.roof[i] = want end
     goY(0); face(1)
-    return true
+    return not want or there or slot
   end
   local function near(ta, tb, reach) -- for trees with branches: go through leaves too, but stay off the next tree
     return function(b, a, r, y)
@@ -3793,7 +3808,7 @@ function JOBS.tree() -- lane straight ahead, one tree every 5 blocks on the righ
     if slot then turtle.select(slot); turtle.place(); ui.rest() end
     if turtle.detect() then planted = planted + 1 end
   end
-  if noBlocks then say("! Oak needs a roof: put 8 cobblestone in me"); sleep(3) end
+  st.bare = noBlocks or nil -- the storage may have some
   if cut then -- walk the rows around the trees and pick up; never breaks anything but plants
     say("Picking up")
     lane(last + 2)
@@ -3820,12 +3835,13 @@ function JOBS.tree() -- lane straight ahead, one tree every 5 blocks on the righ
     end
     -- two rows behind the trees; if that is blocked, at least the nearer one
     if not loop({ 1, 3, 2, long, 3, 1, 0, long, 3, 2 }) then loop({ 1, 2, 2, long, 0, long, 3, 2 }) end
-    if blocked then say("! Pickup blocked by " .. blocked); sleep(3) end
+    if blocked then say((blocked == "a mob" and "" or "! ") .. "Pickup blocked by " .. blocked); sleep(3) end -- a mob walks off by itself
     loop({ 3, 1, 2, long, 1, 1 }) -- the row on the open side, on the way home
   end
   lane(1)
   tossWood()
   goHome(); service()
+  if noBlocks and not block() then say("! Oak needs a roof: put 8 cobblestone in me"); sleep(3) end
   say(planted == 0 and "! Out of saplings (oak, birch, spruce, jungle)" or ("Growing %d/%d"):format(planted, st.size))
   for _ = 1, 180 do if st.order == "home" or pending then break end sleep(1) end
 end
