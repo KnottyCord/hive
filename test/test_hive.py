@@ -196,4 +196,37 @@ sent=[dict(m[2].items()) for m in w.sent.values() if m[1]==9]
 o=lua.execute('return '+w.files['hive.ores'])
 assert {'took':5} in sent and not any('ores' in m or 'storage' in m for m in sent) and o.own[9].storage is False and o.one[9]=='iron tin@1@2' and o.custom[1]=='tin@1@2', sent
 w=base([rep%('"iron tin@1@2"','false','8',E9)]); assert not any('took' in dict(m[2].items()) for m in (w.sent or lua.eval('{}')).values()), 'the turtle of another control room'
+
+# scrolling the turtle list: 14 turtles, 6 fit
+def crowd(events=[],wall=None,secs=3,n=14,stuck=(),files='{}'):
+    w=blank(); w.wide=51; w.files=lua.eval(files); w.files['hive.lua']='x'
+    if wall: w.wall=lua.table_from(wall)
+    crew=['{"rednet_message",%d,{state=%s,name="Miner-%02d",job="mine",fuel=1500,version=1,order="go",boss=7,ores="iron",box=0.3},"hive"}'%(i,q('! Stuck' if i in stuck else 'Tunnel 3/9'),i) for i in range(1,n+1)]
+    w.events=lua.eval('{%s}'%','.join(crew+[x for e in [('timer',0)]+list(events) for x in (ev(e),ev(('timer',0)))])) # the timers redraw
+    go(w,['base'],secs); return w
+def full(w): return [(w.screen[i] or '') for i in range(1,(w.wall[2] if w.wall else 19)+1)]
+def shown(w): return [int(x) for x in re.findall(r'Miner-(\d+)','\n'.join(full(w)))]
+import re
+R=lambda a,b:list(range(a,b+1))
+W=lambda n:('mouse_scroll',n,20,8)
+w=crowd(); shot2=(lambda w,t:SHOW and print('---- '+t+'\n'+'\n'.join(full(w)))); shot2(w,'list'); assert shown(w)==R(1,6) and '1-6/14' in full(w)[17]
+assert shown(crowd([W(1)]*2))==R(3,8)
+assert shown(crowd([W(1)]*12))==R(9,14) and shown(crowd([W(1)]*12+[W(-1)]))==R(8,13), 'no dead turns of the wheel past the end'
+for k,want in {'down':R(2,7),'pageDown':R(6,11),'end':R(9,14)}.items(): assert shown(crowd([k]))==want,k
+assert shown(crowd(['end','up']))==R(8,13) and shown(crowd(['end','home']))==R(1,6) and shown(crowd(['end','pageUp']))==R(4,9)
+assert shown(crowd([C(30,18)]))==R(6,11) and shown(crowd([C(30,18),C(30,18),C(15,18)]))==R(4,9), 'arrows'
+assert shown(crowd([C(51,16)]))==R(9,14) and shown(crowd([C(51,16),C(51,6)]))==R(1,6), 'scroll bar'
+w=crowd(['down',C(45,6)]); assert [dict(m[2].items()) for m in w.sent.values() if m[1]==2 and m[2].order]==[{'order':'home'}], 'the button belongs to the turtle on that line'
+w=crowd(stuck=(12,)); assert w.ground[18][29]=='e' and w.ground[18][14]=='7', 'red arrow: somebody down there needs help'
+w=crowd(n=6); assert shown(w)==R(1,6) and '/6' not in full(w)[17]; w=crowd([W(1)],n=3); assert shown(w)==R(1,3); crowd(n=0)
+# STATS > TURTLES scrolls too
+S=[C(28,2),C(15,6)]; w=crowd(S); shot2(w,'stats'); assert shown(w)==R(1,11)
+assert shown(crowd(S+[W(1)]*9))==R(4,14)
+# the wall: shows everyone in turn by itself, follows the computer or a touch for a minute
+T=lambda x,y:('monitor_touch','top',x,y)
+assert shown(crowd(wall=(51,19)))==R(1,6)
+w=crowd(wall=(51,19),secs=10); assert shown(w)==R(7,12); w=crowd(wall=(51,19),secs=18); assert shown(w)==R(9,14)
+assert shown(crowd([W(1)]*2,wall=(51,19),secs=12))==R(3,8) and shown(crowd([T(30,18)],wall=(51,19),secs=12))==R(6,11)
+assert shown(crowd([W(1)]*2,wall=(51,19),secs=66))==R(9,14)
+w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(1,14)
 print('ok')
