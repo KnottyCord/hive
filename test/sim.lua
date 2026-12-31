@@ -140,7 +140,7 @@ local function digger(d) return function()
   return true
 end end
 turtle.dig, turtle.digUp, turtle.digDown = digger("forward"), digger("up"), digger("down")
-local function look(d) return function() local v = get(at(d)); if not v then return false, "No block to inspect" end return true, { name = v.name, state = v.state or {}, tags = {} } end end
+local function look(d) return function() local v = get(at(d)); if not v then return false, "No block to inspect" end return true, { name = v.name, state = v.state or {}, tags = v.mc or {} } end end
 turtle.inspect, turtle.inspectUp, turtle.inspectDown = look("forward"), look("up"), look("down")
 local function det(d) return function() return not liquid(get(at(d))) end end
 turtle.detect, turtle.detectUp, turtle.detectDown = det("forward"), det("up"), det("down")
@@ -358,7 +358,7 @@ end
 local peripheral = {}
 function peripheral.hasType(side, t) local k = on(side); if not k then return nil end return k == t end
 function peripheral.getNames() local o = {}; for _, s in ipairs({ "left", "right", "front", "back", "top", "bottom" }) do if on(s) then o[#o + 1] = s end end return o end
-function peripheral.find(t) for _, s in ipairs(peripheral.getNames()) do local k, p = on(s); if k == t then return p end end end
+function peripheral.find(t) if t == "speaker" and S.bells then return { playNote = function(_, _, pitch) S.bells[#S.bells + 1] = { clock, pitch } end } end for _, s in ipairs(peripheral.getNames()) do local k, p = on(s); if k == t then return p end end end
 function peripheral.call(side, m, ...) local _, p = on(side); if not p then return nil end if not p[m] then error("No such method " .. m, 0) end return p[m](...) end
 function peripheral.getName(p) return p and p.side or "top" end -- a modem, or the wall
 local redstone = {}
@@ -412,7 +412,7 @@ local env; env = { turtle = turtle, pocket = S.pocket or false, peripheral = per
     receive = function(_, t) if S.open and S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return m.from or 1, m end pause(t) end },
   os = { clock = function() return clock end, epoch = function() return clock * 1000 end, getComputerID = function() return 7 end, getComputerLabel = function() return S.label end, setComputerLabel = function(l) S.label = l end,
     queueEvent = function() end, time = function() return 0 end, day = function() return 1 end, startTimer = function() return 0 end, date = function() return "12:00" end,
-    pullEvent = function() local me = coroutine.running(); if inbox[me] and inbox[me][1] then return table.unpack(table.remove(inbox[me], 1), 1, 6) end S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
+    pullEvent = function() local me = coroutine.running(); if inbox[me] and inbox[me][1] then return table.unpack(table.remove(inbox[me], 1), 1, 6) end S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(e.wait or 0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
   shell = { getRunningProgram = function() return "hive.lua" end, run = function() return true end },
   keys = setmetatable({}, { __index = function(_, k) return k end }), window = { create = function() local x, y = 1, 1; S.screen, S.ink, S.ground, S.paint = {}, {}, {}, {} -- the screen drawn last
     local fg, bg = 1, 32768
