@@ -11,8 +11,8 @@
 --                        under the crops, upgrades the soil, fertilizes, and makes its own seeds on an infusion altar
 --                        that it builds behind the field (keep the 9 blocks behind plot 1 free)
 --   any turtle with an RS Bridge (Advanced Peripherals, on your Refined Storage) UNDER its dock empties its chest into
---                        the storage, and orders or crafts what it needs. Miners need the shaft below them: put the
---                        bridge on their pickaxe side instead, there it orders but does not craft
+--                        the storage, and orders or crafts what it needs. A miner then steps one block forward and digs
+--                        its way down there: keep that block and the ones below it free of cables
 --                        Such a turtle fuels itself from the storage (lava buckets first) and never calls the tanker. For lava
 --                        kept as a FLUID in the storage, put a fluid tank ON TOP of the dock instead of the fuel chest
 --                        SETUP has a switch: REFINED STORAGE OFF makes every turtle use its chests and the tanker again
@@ -28,7 +28,7 @@
 --   hive url link         main computer: fetch new versions from this link by itself ("hive url off" stops it)
 --   hive gps x y z       GPS host computer (4 needed), its own F3 block coords
 -- Its tunnels are two blocks high, so that a person can walk through them.
--- The miner only touches the 1x1 column under its dock until it is [depth] blocks down.
+-- The miner only touches the 1x1 column under its dock (in front of it, with a bridge under the dock) until it is [depth] blocks down.
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
@@ -1452,7 +1452,7 @@ else
     local f = setup.same and fs.open(STATE, "r")
     if f then old = textutils.unserialize(f.readAll()); f.close() end
     if type(old) == "table" and old.job == job then -- the same dock and work, only other sizes: keep what we know about the place
-      for _, k in ipairs({ "home", "y0", "base", "got", "finds", "keep", "known", "seen", "lava", "roof", "pond", "ends", "tanker" }) do st[k] = old[k] or st[k] end
+      for _, k in ipairs({ "home", "y0", "base", "got", "finds", "keep", "known", "seen", "lava", "roof", "pond", "ends", "tanker", "aside" }) do st[k] = old[k] or st[k] end
       if old.plots and plots and old.plots[1] == plots[1] then st.altar = old.altar end -- it stands behind the last plot
     end
     for k, v in pairs(setup.set) do st[k] = v end
@@ -1508,8 +1508,9 @@ local function note(b, d)
   for _, f in ipairs(st.finds) do if f == text then return end end
   table.insert(st.finds, 1, text); st.finds[9] = nil; save()
 end
+local function network(b) return b.name:find("^advancedperipherals:") or b.name:find("^refinedstorage") or b.name:find("^ae2:cable") end
 local function protected(b, d)
-  return b.name:find("^computercraft:") or b.name:find("spawner") or peripheral.hasType(SIDE[d], "inventory")
+  return b.name:find("^computercraft:") or network(b) or b.name:find("spawner") or peripheral.hasType(SIDE[d], "inventory")
 end
 
 local function builtin(word) return BAND[word] ~= nil end
@@ -1601,8 +1602,11 @@ local function travel() -- one step sideways; underground, pass below whatever c
   end
   must("forward")
 end
+-- A miner's own way down: the column under its dock, or the one in front of it once a bridge or cable is under the dock.
+local function column() return st.aside and 1 or 0 end
+local function inColumn() return st.b == 0 and st.a >= 0 and st.a <= column() end
 local function climb(d) -- one step up or down; deep in the mine, step aside when the way cannot be dug
-  if st.job ~= "mine" or st.y >= -(st.depth or -st.level) or (st.a == 0 and st.b == 0) then return must(d) end
+  if st.job ~= "mine" or st.y >= -(st.depth or -st.level) or inColumn() then return must(d) end
   local ok, why = move(d, math.random(3, 8))
   if ok then return end
   for _ = 1, 4 do
@@ -1611,7 +1615,13 @@ local function climb(d) -- one step up or down; deep in the mine, step aside whe
   end
   error("Blocked by " .. why:gsub("^.*:", ""):gsub("_", " "), 0)
 end
-local function goY(y) while st.y < y do climb("up") end while st.y > y do climb("down") end end
+local function leave() -- off the dock, on the side where the way down is
+  if st.job ~= "mine" or st.a ~= 0 or st.b ~= 0 or st.y ~= 0 then return end
+  local ok, b = turtle.inspectDown()
+  if ok and network(b) then st.aside = true; save() end
+  if st.aside then face(0); must("forward") end
+end
+local function goY(y) if y < 0 then leave() end while st.y < y do climb("up") end while st.y > y do climb("down") end end
 local function goA(a) if st.a ~= a then face(a > st.a and 0 or 2) end while st.a ~= a do travel() end end
 local function goB(b) if st.b ~= b then face(b > st.b and 1 or 3) end while st.b ~= b do travel() end end
 -- Look for a way around: plan the shortest route as if everything unknown were air, walk it, remember what
@@ -1692,6 +1702,20 @@ local function goHome() -- sideways travel only happens at st.level, never up ne
   local field = st.job == "farm" or st.job == "ranch"
   if field and (st.a > 1 or st.b ~= 0) then -- fly over the crops or animals; the way down is the block before the field
     goY(st.job == "ranch" and 2 or 1); goA(1); goB(0)
+  elseif st.job == "mine" then
+    if st.y ~= 0 or not inColumn() then
+      if st.a ~= column() or st.b ~= 0 then
+        goY(st.level)
+        if st.a ~= column() then goB(st.shift); goA(column()) end
+        goB(0)
+      end
+      while st.y < 0 and not st.aside do -- a bridge may have been put under the dock while we were away
+        local ok, b = turtle.inspectUp()
+        if ok and network(b) then st.aside = true; save(); goA(1) else climb("up") end
+      end
+      goY(0)
+    end
+    goA(0)
   elseif not field and (st.a ~= 0 or st.b ~= 0) then
     goY(st.level)
     if st.a ~= 0 then goB(st.shift); goA(0) end
@@ -2352,6 +2376,7 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
   if not st.y0 and not st.all then -- no GPS: measure the height from bedrock, straight down our own hole
     say("Measuring height")
     local ok, why
+    leave()
     repeat check(); ok, why = move("down") until not ok
     if why ~= "minecraft:bedrock" then goHome(); error("Blocked by " .. tostring(why):gsub("^.*:", ""):gsub("_", " ") .. " under the dock", 0) end
     st.y0 = -61 - st.y; save() -- bedrock is uneven, its top lies between Y -64 and -60: right to about 2 blocks
@@ -2448,7 +2473,7 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
           local a, b = dx * f[1] + dz * f[2], dx * s[1] + dz * s[2]
           if not l.dry and not full() and inside(a, b) and y <= ceil then
             local before = fuel()
-            goB(st.shift); goA(0); goB(0)
+            goB(st.shift); goA(column()); goB(0)
             st.level = y; save(); goY(y)
             goB(b); goA(a)
             drink(0)
@@ -2459,7 +2484,7 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
       local lanes = math.max(2, math.ceil(st.size / 3))
       st.hunt = st.hunt or 0
       if not full() then
-        goB(st.shift); goA(0); goB(0)
+        goB(st.shift); goA(column()); goB(0)
         st.level = -55 - st.y0; save(); goY(st.level)
         goB(st.shift); goA(1)
       end
@@ -2474,7 +2499,7 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
         st.dry = true; save()
         say("! No lava in my area, I will use coal"); sleep(4)
       end
-      goB(st.shift); goA(0); goB(0)
+      goB(st.shift); goA(column()); goB(0)
     end
   end
   while st.next <= total do
@@ -2482,7 +2507,7 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
     local n = math.floor(k / pairsPerLayer) + 1
     local level = layers[n]
     if level ~= st.level then -- next layer: change height in the dock column
-      goB(st.shift); goA(0); goB(0)
+      goB(st.shift); goA(column()); goB(0)
       st.level = level; save()
     end
     local ok, why = pcall(goY, level)
@@ -3095,23 +3120,33 @@ local function searchHome()
       if not turtle.up() then st.op = nil; break end
       st.y, st.op = st.y + 1, nil; save()
       if peripheral.hasType("top", "inventory") and atDock() then seek, st.real = nil, nil; save(); return true end
+      for _ = 1, st.aside and st.y >= -2 and 4 or 0 do -- we came up in front of the dock: it is the place above the bridge
+        intend("forward")
+        if turtle.forward() then
+          st.a, st.b = cell("forward"); st.op = nil; save()
+          local ok, b = turtle.inspectDown()
+          if ok and network(b) and atDock() then seek, st.real = nil, nil; save(); return true end
+          back()
+        end
+        st.op = nil; turn(true)
+      end
     end
     goY(st.level)
   end
   for _, off in ipairs({ 0, 1, 3, 2 }) do
     seek = { a = a0, b = b0, off = off }
     st.h = (h0 + off) % 4
-    if st.a ~= 0 then goB(st.shift); goA(0) end
+    if st.a ~= column() then goB(st.shift); goA(column()) end
     goB(0)
     for ring = 0, 2 do for a = -ring, ring do for b = -ring, ring do
       if math.max(math.abs(a), math.abs(b)) == ring then
-        goA(a); goB(b)
+        goA(column() + a); goB(b)
         if st.y ~= st.level then goY(st.level) end
         if not turtle.detectUp() and rise() then return true end
       end
     end end end
-    goB(0); goA(0) -- wrong heading: same way back, then try the next one
-    if a0 ~= 0 then goB(st.shift); goA(a0) end
+    goB(0); goA(column()) -- wrong heading: same way back, then try the next one
+    if a0 ~= column() then goB(st.shift); goA(a0) end
     goB(b0); goY(st.level); face((h0 + off) % 4)
   end
   seek, st.real = nil, nil
@@ -3136,7 +3171,7 @@ local function findPlace()
   if st.job == "mine" then -- any height between the tunnel and the ceiling will do; the tunnel itself may be out of reach
     local ceil = -(st.depth or -st.level)
     st.level = math.min(ceil, math.max(st.y, st.level))
-    if st.a == 0 and st.b == 0 and st.y > ceil then goY(ceil) end -- in the dock column: no digging sideways here
+    if inColumn() and st.y > ceil then goY(ceil) end -- in the dock column: no digging sideways here
   end
   if st.job == "tank" then for _ = 1, 6 do if not move("up", 1) then break end end end -- clear of walls
   local p = locate()
@@ -3679,7 +3714,7 @@ local function panel()
       if clicks[y] then
         me.at, me.digits = clicks[y], nil
         r = me.rows[me.at]
-        if r.set and x >= w - #tostring(r.value) - 4 and x <= w - #tostring(r.value) - 1 then r.set(-1) else press(me, r) end
+        if r.set and x >= w - #tostring(r.value) - 5 and x <= w - #tostring(r.value) - 3 then r.set(-1) else press(me, r) end
       elseif y == h then close() end
     end
   end
