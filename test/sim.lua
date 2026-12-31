@@ -356,7 +356,7 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
   textutils = { serialize = ser, unserialize = function(s) local f = load("return " .. s, "=u", "t", {}); return f and f() end },
   sleep = function(t) pause(math.max(0.05, t or 0)) end,
   print = function(s) S.log[#S.log + 1] = ("%7.0f %s"):format(clock, tostring(s)); if S.verbose then real.print(S.log[#S.log]) end end,
-  gps = { locate = function() pause(0.1); if S.gps then return T.a, T.y + 70, T.b end end }, http = nil,
+  gps = { locate = function() pause(0.1); if S.gps then return T.a, T.y + 70, T.b end end }, http = false,
   rednet = { open = function() end, isOpen = function() return true end, broadcast = function(m) S.last = m end, send = function(to, m) S.sent = S.sent or {}; S.sent[#S.sent + 1] = { to, m } end, host = function() end,
     receive = function(_, t) if S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return 1, m end pause(t) end },
   os = { clock = function() return clock end, epoch = function() return clock * 1000 end, getComputerID = function() return 7 end, getComputerLabel = function() return S.label end, setComputerLabel = function(l) S.label = l end,
@@ -384,6 +384,7 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
   pcall = pcall, error = error, ipairs = ipairs, pairs = pairs, next = next, type = type, tostring = tostring, tonumber = tonumber, select = select, math = math, string = string, table = table,
   load = load, setmetatable = setmetatable, getmetatable = getmetatable, unpack = table.unpack, utf8 = utf8, bit32 = bit32, assert = assert, coroutine = coroutine, rawget = rawget, rawset = rawset }
 env._G = env
+setmetatable(env, { __index = function(_, k) S.unknown = k end }) -- a misspelled or out of reach name
 -- run until a time, or until stop() says so; returns the reason
 function S.run(args, seconds, stop)
   local limit = clock + seconds
