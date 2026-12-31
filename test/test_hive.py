@@ -3,6 +3,11 @@ import json,os,random
 from lupa import lua52
 H=os.path.dirname(os.path.abspath(__file__))+'/'
 code=open(H+'../hive.lua').read()
+import sys; sys.path.insert(0,H)
+from locals import most
+n,line=most(code)
+print(n,'of the 200 local variables the game allows, most at line',line)
+assert n<=200,'the game would refuse this file'
 RECS='(function() '+open(H+'recipes.lua').read()+' end)()'
 lua=lua52.LuaRuntime(unpack_returned_tuples=True)
 def q(s): return json.dumps(s)
@@ -26,7 +31,9 @@ def world(inv,chest=None,fuel=None,net=None,patterns='{}',bridge='{0,0,-1}',extr
     return sim(w)
 def go(w,args,secs,stop=None):
     a=lua.table_from(args)
-    return w.run(a,secs,stop)
+    r=w.run(a,secs,stop)
+    assert not w.unknown,'unknown name '+str(w.unknown)
+    return r
 def D(t): return dict(t.items())
 
 M='mysticalagriculture:'; G='mysticalagradditions:'
