@@ -341,7 +341,7 @@ local function on(side)
       local out, w = {}, DIR[S.turned or 0] -- the scanner knows east (x) and south (z), not where the turtle looks
       for a = -r, r do for b = -r, r do for y = -r, r do
         local v = get(T.a + a, T.b + b, T.y + y)
-        if v and (r < 2 or v.name:find("^allthemodium")) then out[#out + 1] = { name = v.name, x = a * w[1] - b * w[2], y = y, z = a * w[2] + b * w[1], tags = {} } end
+        if v and (r < 2 or v.name:find("ore") or v.tags) then out[#out + 1] = { name = v.name, x = a * w[1] - b * w[2], y = y, z = a * w[2] + b * w[1], tags = v.tags and { "c:ores" } or {} } end
       end end end
       return out end }
     elseif u:find("crafting_table") then return "workbench", { craft = craft } else return nil end end

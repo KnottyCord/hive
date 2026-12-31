@@ -297,6 +297,64 @@ for word,more,check in [('MINER',['enter',"'t","'i","'n",'enter','backspace'],la
     assert keys(w,['resume'],evs+['enter','enter'],20)=='reboot',word; go(w,['setup'],3)
     assert check(lua.execute('return '+w.files['hive.state'])),word+w.files['hive.state']
 
+# --- a miner with a Geo Scanner: finds the ores inside its area through rock, and takes only those that were chosen
+SCAN=('advancedperipherals:geo_scanner',1)
+def seer(turned=0,inv=(('bucket',1),SCAN),bridge='nil',fuel=9,extra='',**k):
+    w=world(list(inv),fuel=[('coal',64)]*fuel,bridge=bridge,extra='turned=%d,%s'%(turned,extra),**k); w.label='m'; return w
+over_=lua.eval('function(s) return s.last and s.last.state:find("^Done") ~= nil end')
+def left(w,A,B,Y): # natural ores of the simulated rock that are still there
+    return [(a,b,y) for a in A for b in B for y in Y if (a*7+b*13+y*5)%97==0 and w.blocks['%d,%d,%d'%(a,b,y)] is None]
+def at(w): return (w.T.a,w.T.b,w.T.y,w.T.h)
+IN=(range(1,41),range(0,16),range(-60,-19))
+took={}
+for scan in ([],['scan']):
+    w=seer(); go(w,['mine','16','20','40','all']+scan,40000,over_); assert w.last.state.startswith('Done') and at(w)==(0,0,0,0),w.last.state
+    n=len(left(w,*IN)); took[bool(scan)]=(270-n,w.moves,round(w.clock/60)); assert w.scans is None if not scan else n==0,(n,w.scans)
+print('ores, moves, minutes: without a scanner',took[False],'with one',took[True])
+assert not [k for k,b in w.blocks.items() if b==False and not k.startswith('0,0,') and int(k.split(',')[2])>-20], 'nothing dug above the depth asked for'
+assert not [k for k,b in w.blocks.items() if b==False and not (0<=int(k.split(',')[0])<=43 and -3<=int(k.split(',')[1])<=18)], 'stays in its own area'
+assert 'geo_scanner' in str([i.name for i in w.T.inv.values()]) and w.T.right=='minecraft:diamond_pickaxe', 'keeps its tools'
+# only chosen ores; rare ones are reported with their place, never dug. Without GPS, whichever way it stands
+def put(w,k,name,**o): w.blocks[k]=lua.eval('{name="%s"%s}'%(name,',tags=true' if o else ''))
+for turned in range(4):
+    for gps in ('','gps=true,'):
+        if gps and turned: continue
+        w=seer(turned,extra=gps); deep=-55 if not gps else -30
+        put(w,'9,9,%d'%deep,'minecraft:deepslate_diamond_ore'); put(w,'9,10,%d'%deep,'minecraft:deepslate_diamond_ore'); put(w,'20,1,%d'%(deep-3),'mod:diamond_lump',tagged=1)
+        put(w,'12,3,%d'%deep,'minecraft:copper_ore'); w.blocks['15,12,%d'%deep]=lua.eval('{name="allthemodium:allthemodium_ore",fixed=true}')
+        put(w,'22,30,%d'%deep,'minecraft:deepslate_diamond_ore') # not ours
+        w.mail=lua.eval('{{ores="%s",order="go"}}'%('diamond@20@60' if gps else 'diamond')); go(w,['mine','16','20','32','scan'],20000,over_)
+        assert w.last.state.startswith('Done'),(turned,gps,w.last.state)
+        assert [w.blocks[k%deep] for k in ('9,9,%d','9,10,%d')]==[False]*2 and w.blocks['20,1,%d'%(deep-3)]==False,(turned,gps)
+        assert w.blocks['12,3,%d'%deep] and w.blocks['22,30,%d'%deep] and w.blocks['15,12,%d'%deep], 'left alone'
+        assert 'allthemodium ore at' in str(list(w.last.finds.values())),turned
+        assert ('15 fwd, 12 right, 55 down' if not gps else 'x 15 y 40 z 12') in w.last.finds[1],w.last.finds[1]
+# power cuts, orders and a full chest at any moment
+for seed in range(10):
+    random.seed(seed); w=seer(seed%4,extra='gps=true' if seed%4==0 else 'gps=nil'); go(w,['mine','16','20','40','all','scan'],random.randint(3,900))
+    for _ in range(12 if seed%4==0 else 1): go(w,['resume'],random.randint(3,300))
+    assert home(w,6000),(seed,at(w),w.last.state)
+    assert w.T.right=='minecraft:diamond_pickaxe' and 'geo_scanner' in str([i.name for i in w.T.inv.values()]),(seed,w.T.right)
+    w.mail=lua.eval('{{order="go"}}'); go(w,['resume'],40000,over_); assert w.last.state.startswith('Done') and not left(w,*IN),(seed,w.last.state,len(left(w,*IN)))
+# no scanner: says so and waits, starts by itself when it gets one; HOME still works; from the storage it takes its own
+w=seer(inv=[('bucket',1)]); go(w,['mine','16','20','40','all','scan'],100); assert 'Give me a Geo Scanner' in w.last.state and w.T.y==0,w.last.state
+w.T.inv[5]=lua.eval('{name="advancedperipherals:geo_scanner",count=1}'); go(w,['resume'],300); assert w.T.y<-15 and w.scans
+w=seer(inv=[('bucket',1)],bridge='{0,0,-1}',net={'minecraft:lava_bucket':20,SCAN[0]:1}); go(w,['mine','16','20','40','all','scan'],400); assert w.scans and w.T.y<-15 and not w.net[SCAN[0]],w.last.state
+assert home(w) and not w.net[SCAN[0]] and w.net['minecraft:iron_ore']
+# switched on and off on its own screen; copied to others like the rest
+w=seer(); go(w,['mine','16','20','40','all'],300); assert not w.scans
+w.mail=lua.eval('{}'); assert pick(w,['resume'],['>SETTINGS','enter','>Geo Scanner','right','>SAVE','enter'],900)=='reboot'; go(w,['setup'],400); assert w.scans and w.T.y<-15
+assert pick(w,['resume'],['>SETTINGS','enter','>Geo Scanner','right','>SAVE','enter'],900)=='reboot'; n=w.scans; go(w,['setup'],400); assert w.scans==n and w.T.y<-15 and w.T.right=='minecraft:diamond_pickaxe'
+# the update itself: a miner of version 57 at work gets this one, and goes on with the tunnel it was in
+import subprocess
+was=subprocess.run(['git','-C',H,'show','bc748ad:hive.lua'],capture_output=True,text=True).stdout
+if was:
+    w=seer(); w.code=was; go(w,['mine','16','20','40','all'],2500); n=w.last.state; assert w.T.y<-15
+    w.mail=lua.table_from([lua.table_from({'code':code})]); assert go(w,['resume'],3000)=='reboot' and w.files['hive.lua']==code and at(w)==(0,0,0,0)
+    w.code=code; w.mail=lua.eval('{}'); tunnel=lua.execute('return '+w.files['hive.state']).next; go(w,['resume'],300); st=lua.execute('return '+w.files['hive.state'])
+    assert tunnel>1 and st.next>=tunnel and w.T.y<-15 and not w.scans,(tunnel,st.next)
+print('miner with a scanner ok')
+
 # lost, then put back on the dock; and an update on the first screen
 w=blank(); go(w,['farm','wheat','1'],20); s=w.files['hive.state']; w.mail=lua.eval('{{order="go"}}'); go(w,['resume'],100)
 w.T.a,w.T.b,w.T.y,w.T.h=0,0,0,2; w.blocks['-1,0,0']=None; w.blocks['5,5,0']=lua.eval('{name="minecraft:chest",fixed=true,size=27,inv={}}')
@@ -460,8 +518,8 @@ assert shown(crowd([W(1)]*2,wall=(51,19),secs=12))==R(3,6) and shown(crowd([T(30
 assert shown(crowd([W(1)]*2,wall=(51,19),secs=74))==R(5,8)
 w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(5,14)
 
-# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 56
-for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6']:
+# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 57
+for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6','bc748ad']:
     was=subprocess.run(['git','-C',H,'show',old+':hive.lua'],capture_output=True,text=True).stdout
     if not was: continue
     w=blank(); w.wide=51; w.code=was; w.web=code; w.files=lua.eval('{["hive.url"]="http://x",["hive.lua"]="x"}')
