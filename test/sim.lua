@@ -397,7 +397,7 @@ S.files = S.files or {}; S.files["hive.lua"] = "x"
 local fs = { exists = function(n) return S.files[n] ~= nil end, delete = function(n) S.files[n] = nil end, move = function(a, b) S.files[b] = S.files[a]; S.files[a] = nil end,
   open = function(n, m) if m == "r" then if not S.files[n] then return nil end return { readAll = function() return S.files[n] end, close = function() end } end
     local buf = { m == "a" and S.files[n] or nil }; return { write = function(s) buf[#buf + 1] = s end, writeLine = function(s) buf[#buf + 1] = s .. "\n" end, close = function() S.files[n] = table.concat(buf); if n == "hive.soil" then S.soils = (S.soils or 0) + 1 end end } end }
-local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone, rs = redstone, fs = fs,
+local env; env = { turtle = turtle, pocket = S.pocket or false, peripheral = peripheral, redstone = redstone, rs = redstone, fs = fs,
   textutils = { serialize = ser, unserialize = function(s) local f = load("return " .. s, "=u", "t", {}); return f and f() end },
   sleep = function(t) pause(math.max(0.05, t or 0)) end,
   print = function(s) S.log[#S.log + 1] = ("%7.0f %s"):format(clock, tostring(s)); if S.verbose then real.print(S.log[#S.log]) end end,
@@ -414,11 +414,13 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
     queueEvent = function() end, time = function() return 0 end, day = function() return 1 end, startTimer = function() return 0 end, date = function() return "12:00" end,
     pullEvent = function() local me = coroutine.running(); if inbox[me] and inbox[me][1] then return table.unpack(table.remove(inbox[me], 1), 1, 6) end S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
   shell = { getRunningProgram = function() return "hive.lua" end, run = function() return true end },
-  keys = setmetatable({}, { __index = function(_, k) return k end }), window = { create = function() local x, y = 1, 1; S.screen, S.ink, S.ground = {}, {}, {} -- the screen drawn last
+  keys = setmetatable({}, { __index = function(_, k) return k end }), window = { create = function() local x, y = 1, 1; S.screen, S.ink, S.ground, S.paint = {}, {}, {}, {} -- the screen drawn last
+    local fg, bg = 1, 32768
+    local function plain(t) return (t:gsub("[\128-\255]", function(c) return ({ ["\143"] = "\"", ["\140"] = "=", ["\131"] = "'" })[c] or "#" end)) end
     local function put(t) local old = S.screen[y] or ""; old = old .. (" "):rep(x - 1 - #old); S.screen[y] = old:sub(1, x - 1) .. t .. old:sub(x + #t); x = x + #t end
-    return { setCursorPos = function(a, b) x, y = a, b end, blit = function(t, fg, bg) S.ink[y], S.ground[y] = fg, bg; S.raw = S.raw or {}; S.raw[y] = t:gsub(".", function(c) return ("%02x"):format(c:byte()) end); put((t:gsub("[\128-\255]", function(c) return ({ ["\143"] = "\"", ["\140"] = "=", ["\131"] = "'" })[c] or "#" end))) end, write = put, setVisible = function() end, setTextColor = function() end, setBackgroundColor = function() end,
-      clear = function() for n = 1, 60 do S.screen[n] = "" end end } end },
-  term = { getSize = function() return S.wide or 39, S.wide and 19 or 13 end, native = function() return {} end, redirect = function() end, setCursorBlink = function() end, write = function() end, clear = function() end, setCursorPos = function() end, setTextColor = function() end, setBackgroundColor = function() end, current = function() return env.term end },
+    return { setCursorPos = function(a, b) x, y = a, b end, blit = function(t, fg, bg) S.ink[y], S.ground[y] = fg, bg; S.raw = S.raw or {}; S.raw[y] = t:gsub(".", function(c) return ("%02x"):format(c:byte()) end); put(plain(t)) end, write = function(t) for i = 1, #t do S.paint[y * 100 + x + i - 1] = ("%d %d %d"):format(t:byte(i), fg, bg) end put(plain(t)) end, setVisible = function() end, setTextColor = function(c) fg = c end, setBackgroundColor = function(c) bg = c end,
+      clear = function() S.paint = {}; for n = 1, 60 do S.screen[n] = "" end end } end },
+  term = { getSize = function() return S.wide or 39, S.wide and (S.tall or 19) or 13 end, native = function() return {} end, redirect = function() end, setCursorBlink = function() end, write = function() end, clear = function() end, setCursorPos = function() end, setTextColor = function() end, setBackgroundColor = function() end, current = function() return env.term end },
   parallel = { waitForAny = function(...)
     local co, wake = {}, {}
     for i, f in ipairs({ ... }) do co[i] = coroutine.create(f); wake[i] = clock end
