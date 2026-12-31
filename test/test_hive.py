@@ -589,13 +589,32 @@ assert shown(crowd([W(1)]*2,wall=(51,19),secs=12))==R(3,6) and shown(crowd([T(30
 assert shown(crowd([W(1)]*2,wall=(51,19),secs=74))==R(5,8)
 w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(5,14)
 
-# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 63
-for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6','bc748ad','e4b6628','c175367','d71ab51','17f3c93','ef7b462']:
+# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 64
+for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6','bc748ad','e4b6628','c175367','d71ab51','17f3c93','ef7b462','2b736e4']:
     was=subprocess.run(['git','-C',H,'show',old+':hive.lua'],capture_output=True,text=True).stdout
     if not was: continue
     w=blank(); w.wide=51; w.code=was; w.web=code; w.files=lua.eval('{["hive.url"]="http://x",["hive.lua"]="x"}')
     assert go(w,['base'],90)=='reboot' and w.files['hive.lua']==code and w.files['hive.push'], old
     f=w.files; w=blank(); w.wide=51; w.files=f; w.web=code; assert go(w,['base'],90)=='time', 'installs once'
+# CHECK UPDATE on the SETUP page: right away, past the 5 minutes that the plain link can be behind
+LINK='https://raw.githubusercontent.com/KnottyCord/hive/main/hive.lua'; newer=re.sub(r'local BUILD = (\d+)',r'local BUILD = 9\1',code,count=1)
+def press(api=None,web=None,link=LINK,secs=12,evs=None):
+    w=blank(); w.wide=51; w.api,w.web=api,web; w.files['hive.lua']='x'
+    if link: w.files['hive.url']=link
+    w.events=lua.table_from([lua.table_from(e) for e in (evs if evs is not None else [C(44,2)]+[('timer',0)]*50+[C(25,14)])])
+    return go(w,['base'],secs),w
+r,w=press(newer,code); assert r=='reboot' and w.files['hive.lua']==newer and w.files['hive.push'], 'the plain link still has the old one'
+assert w.asked[len(w.asked)]=='https://api.github.com/repos/KnottyCord/hive/contents/hive.lua?ref=main', list(w.asked.values())
+assert w.clock<12, 'does not wait for the minute to pass'
+r,w=press(newer,code,evs=[]); assert r=='time' and not [u for u in w.asked.values() if 'api.' in u], 'only the button asks the API'
+assert press(newer,None,link=None)[0]=='reboot', 'works with automatic updates off'
+assert press(None,newer,evs=[],secs=5)[0]=='reboot'
+B=re.search(r'local BUILD = (\d+)',code)[1]
+for api,web,say in [(code,code,'v%s is the newest'%B),(None,code,'try in 5 minutes'),(None,None,'No answer from GitHub'),(newer[:9000],code,'download is broken')]:
+    r,w=press(api,web); assert r=='time' and say in '\n'.join(full(w)) and 'CHECK UPDATE' in '\n'.join(full(w)) and w.files['hive.lua']=='x',(say,'\n'.join(full(w)))
+r,w=press(code,code,secs=90); assert 'is the newest' not in '\n'.join(full(w)), 'the answer goes away'
+shot2(press(code,code)[1],'checked')
+
 
 # where the control room is: every GPS answer to every turtle lands on the same channel
 import math,time
