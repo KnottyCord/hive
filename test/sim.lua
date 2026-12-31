@@ -407,7 +407,7 @@ local env; env = { turtle = turtle, pocket = S.pocket or false, peripheral = per
       for _, h in ipairs(l) do local x, y, z = real_place(h[1], h[2], h[3]); if x ~= h[4] or y ~= h[5] or z ~= h[6] then err("a GPS host with a wrong position") end end
       return real_place(T.a, T.b, T.y)
     end
-    if S.gps then return T.a, T.y + (S.mining or 70), T.b end end }, http = { get = function() pause(0.2); return S.web and { readAll = function() return S.web end, close = function() end } end },
+    if S.gps then return T.a, T.y + (S.mining or 70), T.b end end }, http = { get = function(u) S.asked = S.asked or {}; S.asked[#S.asked + 1] = u; pause(0.2); if u:find("api.github", 1, true) then if not S.api then return end local t = S.api; return { readAll = function() return t end, close = function() end } end return S.web and { readAll = function() return S.web end, close = function() end } end },
   rednet = { open = function() S.open = true end, isOpen = function() return S.open == true end, broadcast = function(m) S.last = m; S.casts = (S.casts or 0) + 1 end, send = function(to, m) S.sent = S.sent or {}; S.sent[#S.sent + 1] = { to, m } end, host = function() end,
     receive = function(_, t) if S.open and S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return m.from or 1, m end pause(t) end },
   os = { clock = function() return clock end, epoch = function() return clock * 1000 end, getComputerID = function() return 7 end, getComputerLabel = function() return S.label end, setComputerLabel = function(l) S.label = l end,

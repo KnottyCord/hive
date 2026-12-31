@@ -43,13 +43,14 @@
 --                        the way to the main computer, an arrow that leads you there, and buttons to call a turtle home or
 --                        send it to work. Open it once within 16 blocks of the main computer: only then may it give orders
 --   hive url link         main computer: fetch new versions from this link by itself ("hive url off" stops it)
+--                        CHECK UPDATE on the SETUP page looks right away, also when that is off
 --   hive gps x y z       on a computer: a GPS host (4 needed), its own F3 block coords
 -- Its tunnels are two blocks high, so that a person can walk through them.
 -- The miner only touches the 1x1 column under its dock (in front of it, with a bridge under the dock) until it is [depth] blocks down.
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1] or pocket and "find"
-local BUILD = 66 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 67 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -580,6 +581,7 @@ if job == "base" then
     if type(set.scan) == "boolean" then ores.own[id].scan = set.scan end
     saveOres()
   end
+  local look = {} -- asked: somebody pressed CHECK UPDATE and waits for the answer
   local typing, hint, sure -- text in the ADD page, result shown on the main page, name confirmed although unknown
   local function drop(name) -- forget one of your own filters everywhere
     local found = false
@@ -1432,11 +1434,11 @@ if job == "base" then
     end
     u.put(2, 9, "THE WALL shows:", colors.orange); u.row(11, 1, walls)
     local old = outdated()
-    u.row(14, 1, { { old == 0 and "UP TO DATE" or updating and "UPDATING..." or ("UPDATE %d TURTLES"):format(old), old > 0 and colors.orange or colors.gray, function()
+    u.row(14, 1, { { old == 0 and "TURTLES OK" or updating and "UPDATING..." or ("UPDATE %d OLD"):format(old), old > 0 and colors.orange or colors.gray, function()
       if old == 0 or updating then return end
       updating, sentAt, batch, doneAt = true, {}, {}, nil
       for id, c in pairs(crew) do if c.version and c.version ~= version then batch[id] = true end end
-    end }, { ores.mute and "SOUND: OFF" or "SOUND: ON", ores.mute and colors.gray or colors.green, function() ores.mute = not ores.mute; saveOres() end } })
+    end }, { look.asked and "CHECKING..." or "CHECK UPDATE", look.asked and colors.gray or colors.blue, function() look.asked = true end }, { ores.mute and "SOUND: OFF" or "SOUND: ON", ores.mute and colors.gray or colors.green, function() ores.mute = not ores.mute; saveOres() end } })
     local linked, alone = 0, {}
     for _, id in ipairs(sorted()) do
       local c = crew[id]
@@ -1642,24 +1644,43 @@ if job == "base" then
       end
     end
   end
-  local function fetcher() -- looks for a newer version every minute
+  local function fetcher() -- looks for a newer version every minute, and right away when CHECK UPDATE is pressed
     while true do
-      if fs.exists("hive.url") and http then
-        local f = fs.open("hive.url", "r"); local link = f.readAll(); f.close()
-        local answer = http.get(link .. (link:find("?", 1, true) and "&" or "?") .. "t=" .. os.epoch("utc"))
+      local asked, said = look.asked, nil
+      local link = asked and "https://raw.githubusercontent.com/KnottyCord/hive/main/hive.lua" -- the button also works without "hive url"
+      if fs.exists("hive.url") then
+        local f = fs.open("hive.url", "r"); link = f.readAll(); f.close()
+      end
+      if link and http then
+        local answer, exact
+        if asked then -- the plain link can be 5 minutes behind, GitHub's API is not. It allows 60 questions an hour, so only for the button
+          local owner, repo, branch, path = link:gsub("%?.*", ""):gsub("/refs/heads/", "/"):match("^https://raw%.githubusercontent%.com/([^/]+)/([^/]+)/([^/]+)/(.+)$")
+          if owner then
+            answer = http.get(("https://api.github.com/repos/%s/%s/contents/%s?ref=%s"):format(owner, repo, path, branch), { Accept = "application/vnd.github.raw", ["User-Agent"] = "computercraft" })
+            exact = answer ~= nil
+          else exact = true end
+        end
+        answer = answer or http.get(link .. (link:find("?", 1, true) and "&" or "?") .. "t=" .. os.epoch("utc"))
         if answer then
-          local text = answer.readAll(); answer.close()
+          local text = answer.readAll() or ""; answer.close()
           local build = tonumber(text:match("local BUILD = (%d+)"))
           if build and build > BUILD and load(text, "=hive", "t", {}) then
+            if asked then hint = ("Installing version %d..."):format(build); os.queueEvent("hive_draw") end
             while typing do sleep(1) end
             local out = fs.open("hive.new", "w"); out.write(text); out.close()
             local flag = fs.open("hive.push", "w"); flag.write("1"); flag.close()
             fs.delete(PROGRAM); fs.move("hive.new", PROGRAM)
             os.reboot()
           end
+          said = (not build or build > BUILD) and "The download is broken, try again" or exact and ("v%d is the newest version"):format(BUILD) or "Nothing new yet, try in 5 minutes"
         end
       end
-      sleep(60)
+      if asked then
+        hint, look.asked = said or http and "No answer from GitHub, try again" or "The server has HTTP turned off", nil
+        os.queueEvent("hive_draw")
+      end
+      for _ = 1, 60 do if look.asked then break end sleep(1) end
+      if said and hint == said then hint = nil end -- old news
     end
   end
   -- Where am I? Three GPS hosts leave two answers, mirrored in their plane. They hang in the sky, so it is the lower one.
