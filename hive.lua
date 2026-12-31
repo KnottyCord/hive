@@ -26,6 +26,10 @@
 --   hive mine [width] [depth] [length] [all]  ore miner, default 16 wide, 20 blocks under the dock, 64 long
 --                        add "shift 14" to dig 14 blocks further right, so that docks can stand side by side
 --                        "all" searches every height: use it outside the Overworld
+--   hive scout 5x5 [x y z]  finds Allthemodium in the Mining Dimension: 5 chunks ahead, 5 to the right. It never digs that ore
+--                        (only a player can), it lists where every vein is: on its screen, under STATS > RARE and in hive find.
+--                        x y z is its dock (F3), not needed with a GPS. Give it a Geo Scanner of Advanced Peripherals; with a
+--                        Chunk Controller too it keeps its own chunk loaded, and only calls the control room at every stop
 --   hive find            pocket computer: where every turtle is, with an arrow that leads you there
 --   hive url link         main computer: fetch new versions from this link by itself ("hive url off" stops it)
 --   hive gps x y z       GPS host computer (4 needed), its own F3 block coords
@@ -34,7 +38,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 53 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 54 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -260,7 +264,7 @@ if job == "find" then
   local function drawAim(p)
     put(1, 1, p.name, p.old > 60 and colors.red or colors.lime)
     if p.old > 60 then put(#p.name + 2, 1, ("silent %dmin"):format(p.old / 60), colors.red) end
-    put(1, h, "Backspace: list", colors.lightGray)
+    put(1, h, p.rare and "Backspace: list  D: mined" or "Backspace: list", colors.lightGray)
     if not me then mid(8, "No GPS signal here", colors.red); mid(10, ("%d %d %d"):format(p.x, p.y, p.z)); return end
     local dx, dz = p.x + 0.5 - me[1], p.z + 0.5 - me[3]
     local far = math.sqrt(dx * dx + dz * dz)
@@ -300,6 +304,9 @@ if job == "find" then
         if a == keys.q and not aim then return
         elseif a == keys.enter or a == keys.numPadEnter then aim = sel ~= nil
         elseif a == keys.backspace or a == keys.left then aim = false
+        elseif aim and a == keys.d then -- mined: off the list, here and on the wall
+          local i, p = chosen()
+          if p and p.rare then rednet.broadcast({ ask = "mined", id = p.id }, PROTO); table.remove(list, i); aim, sel = false, list[i] and key(list[i]) end
         elseif not aim and a == keys.down then pick(1)
         elseif not aim and a == keys.up then pick(-1) end
       elseif ev == "mouse_scroll" and not aim then pick(a)
@@ -526,7 +533,7 @@ if job == "base" then
     local f = fs.open("hive.stats", "r"); local t = textutils.unserialize(f.readAll()); f.close()
     if type(t) == "table" and t.life and t.by and t.last then book = t end
   end
-  book.lava, book.where = book.lava or {}, book.where or {} -- where: last known place of every turtle, kept when it goes silent
+  book.lava, book.rare, book.where = book.lava or {}, book.rare or {}, book.where or {} -- where: last known place of every turtle, kept when it goes silent
   local function countLava(list) -- the same pool seen by several miners is one pool
     for _, l in ipairs(list) do
       local known
@@ -536,6 +543,22 @@ if job == "base" then
       if known then known.n, known.x, known.y, known.z = math.max(known.n, l.n), l.x, l.y, l.z
       else table.insert(book.lava, { x = l.x, y = l.y, z = l.z, n = l.n }) end
     end
+  end
+  local function countRare(id, list) -- what a scout found: { x, y, z, blocks, name }. The scout knows what is still there, we know what was crossed off
+    local gone, new = {}, {}
+    for _, v in ipairs(book.rare[id] or {}) do gone[v.id] = v.gone end
+    for i, v in ipairs(list) do
+      local key = ("%s %s %s"):format(v[1], v[2], v[3])
+      new[i] = { id = key, x = v[1], y = v[2], z = v[3], n = v[4], name = v[5], gone = gone[key], away = away[id] or nil }
+    end
+    book.rare[id] = new
+  end
+  local function rares() -- of all scouts, in the order in which they were found: neighbours follow each other
+    local all, ids = {}, {}
+    for id in pairs(book.rare) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do for _, v in ipairs(book.rare[id]) do if not v.gone then all[#all + 1] = v end end end
+    return all
   end
   local samples = {} -- one copy of the totals per minute, for the last hour
   local track = {} -- per turtle: progress, speed and working time since this screen started
@@ -756,7 +779,7 @@ if job == "base" then
     for i = at + 1, math.min(#ids, at + fit) do
       local id, y = ids[i], 6 + (i - at - 1) * gap
       local c, t, odd = crew[id], track[id] or {}, i % 2 == 1
-      local lost, bad = os.clock() - c.at > 15, c.state:sub(1, 1) == "!"
+      local lost, bad = os.clock() - c.at > (c.quiet or 15), c.state:sub(1, 1) == "!"
       local status = bad and c.state:sub(3) or c.state
       if not c.version then status = "OLD: reload me"
       elseif updating and batch[id] and not bad then
@@ -911,7 +934,7 @@ if job == "base" then
     local u = page(name, screen, "STATS")
     local w, h, total = u.w, u.h, sum(book.life)
     local sections = {}
-    for i, p in ipairs({ "ITEMS", "TURTLES", "LAST HOUR", "LAVA", "STORAGE" }) do
+    for i, p in ipairs({ "ITEMS", "TURTLES", "HOUR", "LAVA", "STORAGE", "RARE" }) do
       sections[i] = { p, part == p and colors.blue or colors.gray, function() part = p end }
     end
     u.row(6, 2, sections)
@@ -953,6 +976,17 @@ if job == "base" then
         end
         u.big(w - 6, y, 5, 0, "x", i % 2 == 1 and colors.red or colors.brown, function() l.gone = true end)
       end
+    elseif part == "RARE" then
+      local all = rares()
+      u.put(2, 8, "X      Y     Z", colors.orange); u.put(22, 8, "ORE", colors.orange); u.put(w - 6, 8, "MINED", colors.orange)
+      if not all[1] then u.put(2, 10, "Nothing yet. A SCOUT turtle looks for Allthemodium", colors.lightGray) end
+      local fit = math.floor((h - 7) / 2)
+      local at = u.list(#all, fit, 9, h)
+      for i = at + 1, math.min(#all, at + fit) do
+        local v, y = all[i], 7 + 2 * (i - at)
+        u.put(2, y, ("%-6d %-5d %d"):format(v.x, v.y, v.z)); u.put(22, y, (v.n .. " " .. v.name):sub(1, w - 30), colors.yellow)
+        u.big(w - 6, y, 5, 0, "x", i % 2 == 1 and colors.red or colors.brown, function() v.gone = true end)
+      end
     elseif part == "STORAGE" then
       if not store then
         u.put(2, 9, "No storage system connected.", colors.lightGray)
@@ -984,7 +1018,7 @@ if job == "base" then
       for i = at + 1, math.min(#ids, at + fit) do
         local id = ids[i]
         local y, c, p, t = 8 + i - at, crew[id], book.where[id], track[id]
-        local quiet = not c or os.clock() - c.at > 60
+        local quiet = not c or os.clock() - c.at > (c.quiet or 60)
         u.put(2, y, (c and c.name or p.name):sub(1, 11), quiet and colors.red or colors.white)
         u.put(14, y, p and ((p.about and "~" or "") .. ("%d %d %d"):format(p.x, p.y, p.z)) or "unknown", p and colors.white or colors.lightGray)
         if p and here then u.put(31, y, p.away and "other" or way(p.x - here[1], p.z - here[3]), colors.lightBlue) end -- other dimension
@@ -1223,7 +1257,7 @@ if job == "base" then
     u.put(2, y, "RIGHT NOW", colors.orange)
     for _, id in ipairs(sorted()) do
       local c = crew[id]
-      local text = c.state:sub(1, 1) == "!" and c.state:sub(3) or os.clock() - c.at > 60 and "no signal for " .. span(os.clock() - c.at)
+      local text = c.state:sub(1, 1) == "!" and c.state:sub(3) or os.clock() - c.at > (c.quiet or 60) and "no signal for " .. span(os.clock() - c.at)
         or c.job ~= "tank" and c.box and c.box >= 0.8 and ("storage chest %d%% full"):format(c.box * 100)
       if text and y < h - 6 then y = y + 1; u.put(2, y, (c.name .. ": " .. text):sub(1, w - 2), colors.red) end
     end
@@ -1386,6 +1420,10 @@ if job == "base" then
         follow(a, b)
         if b.got then count(a, b.got) end
         if b.lava then countLava(b.lava) end
+        if type(b.rare) == "table" then
+          countRare(a, b.rare)
+          if b.state:find("^Done") and b.rare[1] then alert(a .. b.run .. b.state, b.name .. ": " .. b.state) end
+        end
         if b.pos and not twins[a] then book.where[a] = { name = b.name, x = b.pos.x, y = b.pos.y, z = b.pos.z, about = b.pos.about, away = away[a] or nil, t = os.epoch("utc") } end
         if want[a] == b.order then want[a] = nil end
         if want[a] then rednet.send(a, { order = want[a] }, PROTO) end
@@ -1418,7 +1456,10 @@ if job == "base" then
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.ask == "where" then -- hive find
         local list = {}
         for id, p in pairs(book.where) do list[#list + 1] = { id = id, name = p.name, x = p.x, y = p.y, z = p.z, away = p.away, old = (os.epoch("utc") - p.t) / 1000 } end
+        for i, v in ipairs(rares()) do list[#list + 1] = { id = v.id, name = ("%03d %s x%d"):format(i, v.name, v.n), x = v.x, y = v.y, z = v.z, away = v.away, old = 0, rare = true } end
         rednet.send(a, { where = list, code = type(b.build) == "number" and b.build < BUILD and code or nil }, PROTO)
+      elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.ask == "mined" then
+        for _, v in ipairs(rares()) do if v.id == b.id then v.gone = true end end
       elseif typing and (ev == "char" or ev == "paste") then
         typing = (typing .. a):sub(1, 40); os.queueEvent("hive_draw")
       elseif typing and ev == "key" and a == keys.backspace then
@@ -1562,8 +1603,16 @@ if job == "magic" then
   job, args[1] = "farm", "farm"
   args.magic = true -- so that "coal" or "nether" can only mean the mystical crop
 end
+if job == "scout" then -- a miner that looks instead of digs: same dock, same way home
+  local rows, cols = (args[2] or "3x3"):lower():match("^(%d+)x(%d+)$")
+  rows, cols = tonumber(rows or args[2]), tonumber(cols or rows and 1 or args[2])
+  if not rows or not cols or rows < 1 or cols < 1 or rows > 50 or cols > 50 then error("Usage: hive scout 5x5 x y z  (chunks ahead x chunks to the right, and the F3 position of my dock)", 0) end
+  local x, y, z = tonumber(args[3]), tonumber(args[4]), tonumber(args[5])
+  if args[3] and not (x and y and z) then error("The position of my dock is three numbers, like 120 253 -340", 0) end
+  job, args = "mine", { "mine", tostring(16 * cols), "10", tostring(16 * rows), "all", scout = { rows, cols }, dock = x and { x = math.floor(x), y = math.floor(y), z = math.floor(z) } or nil }
+end
 if job ~= "tree" and job ~= "mine" and job ~= "farm" and job ~= "ranch" and job ~= "tank" and job ~= "resume" and job ~= "none" then
-  print("Usage:\n hive (on a turtle)\n hive base\n hive farm crop [plots]\n hive magic crop [plots]\n hive ranch animal [size] [keep]\n hive tank\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all]\n hive gps x y z")
+  print("Usage:\n hive (on a turtle)\n hive base\n hive farm crop [plots]\n hive magic crop [plots]\n hive ranch animal [size] [keep]\n hive tank\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all]\n hive scout chunks [x y z]\n hive gps x y z")
   return
 end
 if not turtle then error("This job needs a turtle", 0) end
@@ -1636,15 +1685,16 @@ local function panel()
     { "magic", "MAGIC FARM", "Mystical Agriculture", "Magic-", "a diamond hoe, 2 water buckets, torches, dirt. Best with an RS Bridge" },
     { "tree", "LUMBER", "cuts and replants trees", "Lumber-", "saplings" },
     { "mine", "MINER", "digs for the ores you pick", "Miner-", "an empty bucket, to fetch lava" },
+    { "scout", "SCOUT", "finds Allthemodium", "Scout-", "a Geo Scanner, and a Chunk Controller to keep my chunk loaded. Put me in the Mining Dimension" },
     { "ranch", "RANCH", "breeds animals", "Ranch-", "the food of the animals, and a closed pen 2 blocks ahead" },
     { "tank", "TANKER", "brings fuel to the others", "Tanker-", "lava or coal in the chest behind me" },
   }
   local function info(job) for _, j in ipairs(JOB) do if j[1] == job then return j end end end
-  local function kind() return store.magic() and "magic" or st.job end
+  local function kind() return store.magic() and "magic" or st.scout and "scout" or st.job end
   local function draft(job, same)
     local d = { job = job, same = same, name = os.getComputerLabel() or "", plots = {}, crop = job == "magic" and INFERIUM or "wheat", rows = 1, cols = 1, seeds = true,
       storage = st.storage ~= false, animal = "cow", pen = 5, adults = 8, trees = 8, wood = "saplings", width = 16, depth = 20, length = 64, shift = 0, all = false,
-      ores = "iron copper coal diamond" }
+      ores = "iron copper coal diamond", far = 3, wide = 3, place = "" }
     if not same then
       if d.name == "" or d.name:find("^%a+%-%d+$") then d.name = info(job)[4] .. os.getComputerID() end -- a name you chose stays
       return d
@@ -1657,6 +1707,7 @@ local function panel()
       for p, crop in ipairs(list) do d.plots[math.floor((p - 1) / d.cols) * 100 + (p - 1) % d.cols] = crop end
     elseif st.job == "ranch" then d.pen, d.adults = st.size, st.keepers
     elseif st.job == "tree" then d.trees = st.size
+    elseif st.scout then d.far, d.wide, d.place = st.scout[1], st.scout[2], st.dock and ("%d %d %d"):format(st.dock.x, st.dock.y, st.dock.z) or ""
     elseif st.job == "mine" then d.width, d.depth, d.length, d.shift, d.all = st.size, st.depth or -st.level, st.length, st.shift, st.all or false end
     return d
   end
@@ -1667,6 +1718,7 @@ local function panel()
   end
   local function shape(d) -- what cannot change while it works: these are the words of the typed command
     if d.job == "farm" or d.job == "magic" then return { d.rows .. "x" .. d.cols }
+    elseif d.job == "scout" then return { d.far .. "x" .. d.wide, table.unpack(words(d.place)) }
     elseif d.job == "tree" then return { tostring(d.trees) }
     elseif d.job == "ranch" then return { d.animal, tostring(d.pen), tostring(d.adults) }
     elseif d.job == "mine" then return { tostring(d.width), tostring(d.depth), tostring(d.length), "shift", tostring(d.shift), d.all and "all" or nil } end
@@ -1809,6 +1861,15 @@ local function panel()
         add(number("Dig from this far below me", d, "depth", 0, 380))
         add(number("Begin further to the right", d, "shift", -200, 200))
         add(switch("Search", d.all, function(v) d.all = v end, "every height", "best heights"))
+      elseif d.job == "scout" then
+        add(number("Chunks ahead", d, "far", 1, 50))
+        add(number("Chunks to the right", d, "wide", 1, 50))
+        add({ text = "My dock is at", value = d.place == "" and "ask the GPS" or d.place, go = function()
+          write("WHERE IS MY DOCK?", function() return d.place end, function(s)
+            local x, y, z = s:match("^%D-(%-?%d+)[%s,/]+(%-?%d+)[%s,/]+(%-?%d+)%s*$")
+            d.place = x and x .. " " .. y .. " " .. z or ""
+          end, { "Look at me, press F3, read Targeted", "Block. Type it like 120 253 -340" })
+        end })
       elseif d.job == "ranch" then
         local animals = { "cow", "sheep", "pig", "chicken", "goat" }
         add(choice("Animal", d.animal, function(step)
@@ -1850,6 +1911,13 @@ local function panel()
       return { title = "BROUGHT HOME", rows = rows, head = not rows[1] and { "Nothing yet" } or nil, foot = "Backspace: back" }
     end)
   end
+  local function rares()
+    open(function()
+      local rows = {}
+      for _, v in ipairs(ui.rare) do rows[#rows + 1] = { text = ("%d %d %d"):format(v.x, v.y, v.z), value = v.n .. " " .. v.name } end
+      return { title = "RARE ORES, X Y Z", rows = rows, head = not rows[1] and { "Nothing found yet" } or nil, foot = "Backspace: back" }
+    end)
+  end
   open(function()
     local state = ui.state()
     local bad = state:sub(1, 1) == "!"
@@ -1869,6 +1937,7 @@ local function panel()
     if state:find("^! Lost") or state:find("^! No GPS") then rows[1] = button("I AM ON MY DOCK NOW", function() ui.redock = true end)
     elseif ui.stuck then rows[1] = button("TRY AGAIN", function() ui.stuck = false end) end
     rows[#rows + 1] = st.order == "go" and button("STOP AND COME HOME", function() st.order = "home"; save() end) or button("START WORKING", function() st.order = "go"; save() end)
+    if st.scout then rows[#rows + 1] = button(("RARE ORES (%d)"):format(#ui.rare), rares) end
     rows[#rows + 1] = button("SETTINGS", function() settings(draft(kind(), true)) end)
     rows[#rows + 1] = button("PROBLEMS" .. (ui.trouble[1] and " (" .. #ui.trouble .. ")" or ""), problems)
     rows[#rows + 1] = button("BROUGHT HOME", items)
@@ -2022,9 +2091,6 @@ local function equipFrom(pattern, side)
     end
   end
 end
-if not peripheral.find("modem") then equipFrom("^computercraft:wireless_modem", "equipLeft") end
-equipFrom("^minecraft:diamond_pickaxe$", peripheral.hasType("right", "modem") and "equipLeft" or "equipRight")
-openModem() -- without a modem it works too, but without the control room
 
 -- Position is relative to the dock: a = forward, b = right, y = up. h: 0 forward, 1 right, 2 back, 3 left
 local DIR = { [0] = { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }
@@ -2079,7 +2145,8 @@ else
     if word == "shift" then shift = tonumber(args[i + 1]) or error("Usage: shift needs a number, like shift 14", 0) end
   end
   local depth = job == "mine" and math.max(0, tonumber(args[3]) or 20) or 0
-  st = { job = job, crop = crop, crops = crops, keepers = keep, plots = plots, size = size, level = job == "tank" and 3 or -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = "home", finds = {} }
+  st = { job = job, crop = crop, crops = crops, keepers = keep, plots = plots, size = size, level = job == "tank" and 3 or -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = "home", finds = {},
+    scout = args.scout, dock = args.dock }
   if setup then
     local old
     local f = setup.same and fs.open(STATE, "r")
@@ -2088,13 +2155,20 @@ else
       for _, k in ipairs({ "home", "y0", "base", "got", "finds", "keep", "known", "seen", "lava", "roof", "pond", "ends", "tanker", "aside" }) do st[k] = old[k] or st[k] end
       if old.plots and plots and old.plots[1] == plots[1] then st.altar = old.altar end -- it stands behind the last plot
     end
+    if args.dock then st.home, st.y0 = nil, nil end -- typed in: look again which way we stand
     for k, v in pairs(setup.set) do st[k] = v end
     st.order, st.edit = setup.order, { n = math.random(1, 1e9), set = setup.set }
   elseif job == "none" then st.size = 1 end
   if not os.getComputerLabel() then
-    os.setComputerLabel((({ none = "Turtle-", tree = "Lumber-", farm = args.magic and "Magic-" or "Farm-", ranch = "Ranch-", tank = "Tanker-" })[job] or "Miner-") .. os.getComputerID())
+    os.setComputerLabel((({ none = "Turtle-", tree = "Lumber-", farm = args.magic and "Magic-" or "Farm-", ranch = "Ranch-", tank = "Tanker-" })[job] or st.scout and "Scout-" or "Miner-") .. os.getComputerID())
   end
 end
+
+-- A scout with a Chunk Controller keeps that on its left for good, and changes tools on its right: pickaxe, scanner, modem
+st.chunky = st.scout and (peripheral.find("chunky") ~= nil or equipFrom("^advancedperipherals:chunk_controller$", "equipLeft")) or nil
+if not peripheral.find("modem") then equipFrom("^computercraft:wireless_modem", st.chunky and "equipRight" or "equipLeft") end
+if not st.chunky then equipFrom("^minecraft:diamond_pickaxe$", peripheral.hasType("right", "modem") and "equipLeft" or "equipRight") end
+openModem() -- without a modem it works too, but without the control room
 
 st.level, st.length, st.got = st.level or 0, st.length or st.size, st.got or {}
 if st.job == "mine" and not st.plan then st.next = 1 end
@@ -2128,6 +2202,7 @@ end
 -- Allthemodium-tier ores are never dug: a diamond pickaxe could destroy them. They get reported instead.
 local function isRare(b) return b.name:find("^allthemodium:.*ore") ~= nil end
 local function note(b, d)
+  if st.scout then return end -- it has its own list
   local a, r, y = cell(d)
   local at
   if st.home then
@@ -2158,18 +2233,19 @@ local function names()
   for s = 1, 16 do local i = turtle.getItemDetail(s); if i then set[i.name] = true end end
   return set
 end
-local held = peripheral.find("workbench") and "crafting_table" or "pickaxe" -- (stopped while crafting); the farm turtle swaps its pickaxe for a hoe when it has to till
+local held = peripheral.find("workbench") and "crafting_table" or peripheral.find("geo_scanner") and "scanner" or st.chunky and peripheral.find("modem") and "modem" or "pickaxe" -- (stopped while crafting); the farm turtle swaps its pickaxe for a hoe when it has to till
 local function tool(kind)
   if held == kind then return true end
   for s = 1, 16 do
     local i = turtle.getItemDetail(s)
-    if i and i.name == "minecraft:diamond_" .. kind then
+    if i and (i.name == "minecraft:diamond_" .. kind or kind == "scanner" and i.name == "advancedperipherals:geo_scanner" or kind == "modem" and i.name:find("^computercraft:wireless_modem")) then
       turtle.select(s)
-      if turtle[peripheral.hasType("right", "modem") and "equipLeft" or "equipRight"]() then held = kind; return true end
+      if turtle[not st.chunky and peripheral.hasType("right", "modem") and "equipLeft" or "equipRight"]() then held = kind; return true end
     end
   end
   return false
 end
+function ui.call() if st.chunky and tool("modem") then openModem() end end -- so that the control room can hear us
 local function dig(d, b) -- learns what each ore drops, so odd drops (essence, shards) are never thrown out
   tool("pickaxe")
   local before = st.job == "mine" and b.name and not st.known[b.name] and (isOre(b) or custom(b)) and names()
@@ -2686,6 +2762,9 @@ function store.wants() -- what this job likes to have on board
     local any = false
     each(function(n) any = any or goodSapling(n) end)
     if not any then want("minecraft:oak_sapling", 8) end
+  elseif st.scout then
+    if held ~= "scanner" then want("advancedperipherals:geo_scanner", 1) end
+    if held ~= "pickaxe" then want("minecraft:diamond_pickaxe", 1) end
   elseif st.job == "mine" then
     if not st.dry and turtle.getFuelLimit() ~= "unlimited" and count("minecraft:lava_bucket") == 0 then want("minecraft:bucket", 1) end
   elseif st.job == "farm" then
@@ -2776,7 +2855,7 @@ local function measure() -- for the wall: only possible while we stand on the do
   if st.job ~= "tank" then st.top = fuelChest() and select(2, contents("top")) or 0 end
 end
 local function reach() -- steps to the far end of the work
-  return st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or st.job == "farm" and 45 * st.size + 60 or st.job == "ranch" and 7 * st.size * st.size + 60 or 0
+  return st.scout and st.length + st.size + 250 or st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or st.job == "farm" and 45 * st.size + 60 or st.job == "ranch" and 7 * st.size * st.size + 60 or 0
 end
 local function hungry() -- should a tanker come by?
   if st.job == "tank" or st.linked or fuel() == math.huge then return false end -- linked: it fuels itself from the storage
@@ -2862,6 +2941,7 @@ end
 local function canHunt() return st.job == "mine" and st.y0 and not st.all and not st.dry and turtle.getFuelLimit() ~= "unlimited" end
 local function service() -- at the dock: unload and refuel
   if store.find() then store.unbench() end
+  ui.call()
   st.linked = store.find() ~= nil or nil
   store.refuel(st.job == "tank" and "back" or "top", 2000 + 2 * reach())
   if st.job == "tank" then loadTank(); return measure() end
@@ -2903,6 +2983,7 @@ local function service() -- at the dock: unload and refuel
   each(function(n)
     if not kept and (st.job == "tree" and goodSapling(n) or st.job == "mine" and JUNK[n]) then kept = true; return end
     if (st.job == "farm" or st.job == "ranch") and supply(n) then return end
+    if st.scout and (n:find("^computercraft:") or n:find("^advancedperipherals:") or n == "minecraft:diamond_pickaxe") then return end -- its tools
     if st.job == "farm" and st.seeds == false and n:find("^minecraft:.*_seeds$") and (stored[n] or 0) >= 128 then
       extra[#extra + 1] = turtle.getSelectedSlot(); return -- two stacks in the chest are plenty
     end
@@ -3014,7 +3095,119 @@ end
 
 local JOBS = {}
 
+-- The Mining Dimension of ATM10 is flat: deepslate from Y 65 to 128, with one small vein of Allthemodium per chunk, most often
+-- around Y 97. The scanner sees 8 blocks far, so four stops above each other in the middle of a chunk see all of it.
+ui.rare = {}
+if st.scout and fs.exists("hive.rare") then
+  local f = fs.open("hive.rare", "r"); ui.rare = textutils.unserialize(f.readAll()) or {}; f.close()
+end
+function JOBS.scout()
+  local function scan(r)
+    local why = "no answer"
+    for _ = 1, 10 do
+      tool("scanner")
+      local ok, list, reason = pcall(function() return peripheral.find("geo_scanner").scan(r) end)
+      if list == "Terminated" then error(list, 0) end
+      if ok and type(list) == "table" then return list end
+      why = ok and reason or list
+      sleep(1) -- it rests for two seconds between scans
+    end
+    error("The Geo Scanner does not work: " .. tostring(why), 0)
+  end
+  for tool_, what in pairs({ pickaxe = "a plain diamond pickaxe", scanner = "a Geo Scanner (Advanced Peripherals)" }) do
+    if not tool(tool_) then error("I need " .. what, 0) end
+  end
+  if not st.home then -- the scanner thinks in north and south: the chest behind us tells which way we stand
+    if not st.dock then error("Where is my dock? Type it in under SETTINGS", 0) end
+    face(2)
+    local _, chest = turtle.inspect()
+    face(0)
+    local h, n = nil, 0
+    for _, b in ipairs(scan(1)) do
+      for k = 0, 3 do if b.y == 0 and b.name == chest.name and b.x == -DIR[k][1] and b.z == -DIR[k][2] then h, n = k, n + 1 end end
+    end
+    if n ~= 1 then error("Only my own storage chest may stand next to me, no other one like it", 0) end
+    st.home = { x = st.dock.x, y = st.dock.y, z = st.dock.z, h = h }
+  end
+  st.y0 = st.home.y; save()
+  local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
+  local function middle(v) return v - v % 16 + 8 end -- of the chunk
+  local cx, cz = middle(st.home.x) - st.home.x, middle(st.home.z) - st.home.z
+  local a0, b0 = cx * f[1] + cz * f[2], cx * s[1] + cz * s[2]
+  local layers = {}
+  for _, y in ipairs({ 105, 89, 121, 73 }) do if y - st.y0 < -st.depth then layers[#layers + 1] = y - st.y0 end end -- where most of it is comes first
+  if not layers[1] then error("My dock is too low: put it above Y 131, best on the surface", 0) end
+  if not layers[4] then ui.complain("My dock is below Y 132: I only look at what is deeper than me") end
+  local rows, cols = st.scout[1], st.scout[2]
+  local total = #layers * rows * cols
+  local function place(n) -- back and forth, one layer after the other
+    n = n - 1
+    local lane = math.floor(n / rows) % cols
+    local row = lane % 2 == 0 and n % rows or rows - 1 - n % rows
+    return a0 + 16 * row, b0 + 16 * lane, layers[math.floor(n / (rows * cols)) + 1]
+  end
+  local called = os.clock()
+  local function report() -- with a Chunk Controller: the only moment in which the control room hears us, and we hear it
+    if not st.chunky then return end
+    ui.call(); ui.heard = false
+    for _ = 1, 8 do if ui.heard then sleep(2); break end sleep(0.25) end
+    called = os.clock()
+  end
+  local function walk(axis, to, plus, minus)
+    while st[axis] ~= to do
+      if os.clock() - called > 60 then report() end
+      check()
+      face(to > st[axis] and plus or minus)
+      travel()
+      if st.y < st.level then move("up", 2) end -- back up after passing below something
+    end
+  end
+  local function look()
+    local x, y, z = st.home.x + st.a * f[1] + st.b * s[1], st.home.y + st.y, st.home.z + st.a * f[2] + st.b * s[2]
+    local here, changed = {}, false
+    for _, b in ipairs(scan(8)) do if isRare(b) then here[("%d %d %d"):format(x + b.x, y + b.y, z + b.z)] = { x + b.x, y + b.y, z + b.z, b.name } end end
+    for i = #ui.rare, 1, -1 do -- what we saw here before and is gone now, has been mined
+      local v = ui.rare[i]
+      for key, c in pairs(v.cells) do
+        if here[key] then here[key] = nil
+        elseif math.abs(c[1] - x) <= 8 and math.abs(c[2] - y) <= 8 and math.abs(c[3] - z) <= 8 then v.cells[key], v.n, changed = nil, v.n - 1, true end
+      end
+      if v.n < 1 then table.remove(ui.rare, i) end
+    end
+    for key, c in pairs(here) do
+      local vein
+      for _, v in ipairs(ui.rare) do if math.abs(v.x - c[1]) <= 4 and math.abs(v.y - c[2]) <= 4 and math.abs(v.z - c[3]) <= 4 then vein = v; break end end
+      if not vein then
+        vein = { x = c[1], y = c[2], z = c[3], n = 0, cells = {}, name = c[4]:gsub("^.*:", ""):gsub("_.*$", "") }
+        ui.rare[#ui.rare + 1] = vein
+      end
+      vein.cells[key], vein.n, changed = c, vein.n + 1, true
+    end
+    if changed then local out = fs.open("hive.rare", "w"); out.write(textutils.serialize(ui.rare)); out.close() end
+  end
+  if st.next > total then st.next = 1 end
+  st.out = true
+  st.level = select(3, place(st.next)); save() -- only changed in the dock column
+  while st.next <= total do
+    local a, b, y = place(st.next)
+    say(("Tunnel %d/%d"):format(st.next, total))
+    if y ~= st.level then
+      walk("b", 0, 1, 3); walk("a", column(), 0, 2)
+      st.level = y; save()
+    end
+    check(); goY(y)
+    walk("b", b, 1, 3); walk("a", a, 0, 2)
+    look()
+    st.next = st.next + 1; save()
+    report()
+  end
+  goHome(); service()
+  st.next, st.order = 1, "home"; save() -- GO looks again, and forgets what was mined
+  return ("Done: %d veins of rare ore, see STATS, RARE"):format(#ui.rare)
+end
+
 function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along the next, best height first
+  if st.scout then return JOBS.scout() end
   local ceil = -(st.depth or -st.level) -- nothing is dug above this
   local function ore(b, _, _, y)
     if y > ceil then return end
@@ -3742,7 +3935,7 @@ function atDock()
   end
 end
 function findHome() -- on the dock: learn the real coordinates as soon as there is a GPS
-  if st.home then return end
+  if st.home or st.dock then return end
   local p = locate()
   if not p then return end
   if st.job == "tank" then for _ = 1, 3 do if not move("up", 3) then break end end -- clear of walls, if there is room
@@ -3820,7 +4013,7 @@ end
 function findPlace()
   settle()
   if st.a == 0 and st.b == 0 and st.y == 0 and atDock() then return true end
-  if not st.home then return peripheral.hasType("back", "inventory") and atDock() or searchHome() end
+  if not st.home or st.dock then return peripheral.hasType("back", "inventory") and atDock() or searchHome() end
   if st.job == "mine" then -- any height between the tunnel and the ceiling will do; the tunnel itself may be out of reach
     local ceil = -(st.depth or -st.level)
     st.level = math.min(ceil, math.max(st.y, st.level))
@@ -3915,18 +4108,21 @@ local function radio()
       if state:find("^Docked") or state:find("%d/%d+$") then measure() end
       local where = st.y0 and (state:find("^Tunnel") or state:find("^Lava")) and (" Y" .. st.y0 + st.y)
         or not st.home and state:find("^! Lost") and (" (%d ahead, %d right, %d down from its dock)"):format(st.a, st.b, -st.y) or ""
+      local rare
+      if st.scout then rare = {}; for i, v in ipairs(ui.rare) do rare[i] = { v.x, v.y, v.z, v.n, v.name } end end
       rednet.broadcast({ run = RUN, pos = pos, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
-        ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
+        rare = rare, quiet = st.chunky and 300 or nil, ores = st.job == "mine" and not st.scout and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
         job = st.job, box = st.box, need = hungry() or nil, storage = st.storage ~= false, linked = st.linked, home = st.home,
         crops = st.crops, grow = st.grow, pond = st.job == "farm" and (st.pond and "endless" or st.leak or count("minecraft:water_bucket") .. " of 2 buckets") or nil, cols = st.plots and st.plots[2], seeds = st.job == "farm" and st.seeds ~= false or nil,
         wood = st.job == "tree" and st.wood or nil, boss = st.base, refused = refused, edit = st.edit }, PROTO)
+      ui.heard = true
       local stop = os.clock() + 2
       while os.clock() < stop do
         local from, m = rednet.receive(PROTO, math.max(0.05, stop - os.clock()))
         if from then handle(from, m) end
       end
-    else sleep(5) end
+    else sleep(st.chunky and 0.5 or 5) end -- a scout puts its modem on for a moment only
   end
 end
 
@@ -3951,7 +4147,8 @@ local function work()
     say("Locating")
     local ok, r = guard(findPlace)
     while not (ok and r) do
-      say(st.home and not locate() and "! No GPS signal: waiting for it to find my place" or "! Lost: put me back on my dock and tell me so on my screen")
+      ui.call()
+      say(st.home and not st.dock and not locate() and "! No GPS signal: waiting for it to find my place" or "! Lost: put me back on my dock and tell me so on my screen")
       for _ = 1, 5 do if not ui.redock then sleep(1) end end
       if ui.redock then
         ui.redock = false
@@ -3991,6 +4188,7 @@ local function work()
       if ok then say(idle); while st.order == "home" and not pending do sleep(1) end end
     end
     if not ok then -- stop and wait for a person: TRY AGAIN on our screen, or HOME then GO on the wall
+      ui.call()
       say("! " .. tostring(r))
       local was = st.order
       local wait = tostring(r):find("^Blocked") and 30 or math.huge -- often just another turtle: try again
