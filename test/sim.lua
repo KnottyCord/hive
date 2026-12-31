@@ -332,7 +332,7 @@ end
 local SIDE = { front = "forward", back = "back", top = "up", bottom = "down" }
 local function on(side)
   if side == "top" and S.wall then return "monitor", { getSize = function() return S.wall[1], S.wall[2] end, getTextScale = function() return 0.5 end, setTextScale = function() end } end
-  if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { isWireless = function() return true end, open = function() end, transmit = function(to, _, m)
+  if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { side = side, isWireless = function() return true end, open = function() end, transmit = function(to, _, m)
       if m ~= "PING" or not S.dock then return end
       local q = {}; inbox[coroutine.running()] = q
       for _, h in ipairs(hears()) do q[#q + 1] = { "modem_message", side, to, to, { h[4], h[5], h[6] }, math.sqrt((h[1] - T.a) ^ 2 + (h[2] - T.b) ^ 2 + (h[3] - T.y) ^ 2) } end end } elseif u:find("chunk_controller") then return "chunky", {} elseif u:find("geo_scanner") then return "geo_scanner", { scan = function(r)
@@ -360,7 +360,7 @@ function peripheral.hasType(side, t) local k = on(side); if not k then return ni
 function peripheral.getNames() local o = {}; for _, s in ipairs({ "left", "right", "front", "back", "top", "bottom" }) do if on(s) then o[#o + 1] = s end end return o end
 function peripheral.find(t) for _, s in ipairs(peripheral.getNames()) do local k, p = on(s); if k == t then return p end end end
 function peripheral.call(side, m, ...) local _, p = on(side); if not p then return nil end if not p[m] then error("No such method " .. m, 0) end return p[m](...) end
-function peripheral.getName() return "top" end -- the wall
+function peripheral.getName(p) return p and p.side or "top" end -- a modem, or the wall
 local redstone = {}
 function redstone.setOutput(side, v)
   local alt = get(at("down"))

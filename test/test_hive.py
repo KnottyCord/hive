@@ -518,13 +518,27 @@ assert shown(crowd([W(1)]*2,wall=(51,19),secs=12))==R(3,6) and shown(crowd([T(30
 assert shown(crowd([W(1)]*2,wall=(51,19),secs=74))==R(5,8)
 w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(5,14)
 
-# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 57
-for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6','bc748ad']:
+# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 58
+for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6','bc748ad','e4b6628']:
     was=subprocess.run(['git','-C',H,'show',old+':hive.lua'],capture_output=True,text=True).stdout
     if not was: continue
     w=blank(); w.wide=51; w.code=was; w.web=code; w.files=lua.eval('{["hive.url"]="http://x",["hive.lua"]="x"}')
     assert go(w,['base'],90)=='reboot' and w.files['hive.lua']==code and w.files['hive.push'], old
     f=w.files; w=blank(); w.wide=51; w.files=f; w.web=code; assert go(w,['base'],90)=='time', 'installs once'
+
+# where the control room is: every GPS answer to every turtle lands on the same channel
+import math,time
+HOSTS=[(0,200,0),(6,200,0),(0,200,6),(0,206,0)]
+def heard(hosts,at=(3,70,-9),times=1,side='left',lie=0):
+    w=blank(); w.wide=51; w.files['hive.lua']='x'
+    w.events=lua.eval('{%s}'%','.join('{"modem_message",%s,65534,65534,{%d,%d,%d},%r}'%((q(side),)+h+(math.dist(h,at)+lie*(i%3),)) for i,h in enumerate(hosts*times)))
+    t=time.time(); assert go(w,['base'],3+len(hosts)*times/20)=='time'
+    return w.files['hive.pos'] and [lua.execute('return '+w.files['hive.pos'])[i] for i in (1,2,3)],time.time()-t
+assert heard(HOSTS)[0]==[3,70,-9] and heard(HOSTS[:3])[0]==[3,70,-9]
+assert not heard(HOSTS,lie=2)[0] and not heard(HOSTS[:2],times=50)[0]
+assert not heard(HOSTS,side='right')[0], 'another modem measures another distance'
+at,took=heard(HOSTS,times=60); assert at==[3,70,-9] and took<3,('too long without yielding',took)
+at,took=heard([(x,200+x*z%7,z) for x in range(0,40,4) for z in range(0,40,4)],lie=2); assert not at and took<3,('a server full of hosts',took)
 
 # rare ore: from the scout to the wall and to the pocket computer, and crossed off from there
 RARE='{"rednet_message",3,{state="Done: 9 veins",name="Scout-3",job="mine",fuel=1500,version=1,run="r",order="home",boss=7,rare={%s}},"hive"}'%','.join('{%d,97,-20,4,"allthemodium"}'%(100*i) for i in range(1,10))
