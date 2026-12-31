@@ -45,7 +45,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 58 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 59 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -1543,20 +1543,22 @@ if job == "base" then
       local modem = peripheral.find("modem", function(_, m) return m.isWireless() end)
       if modem then
         modem.open(GPS); modem.transmit(GPS, GPS, "PING")
-        local hosts, timer = {}, os.startTimer(2)
+        local hosts, known, side, timer = {}, {}, peripheral.getName(modem), os.startTimer(2)
         while true do
           local ev, id, channel, _, m, far = os.pullEvent()
           if ev == "timer" and id == timer then break end
-          if ev == "modem_message" and channel == GPS and far and type(m) == "table" and tonumber(m[1]) and tonumber(m[2]) and tonumber(m[3]) then
-            hosts[#hosts + 1] = { m[1], m[2], m[3], far }
+          if ev == "modem_message" and id == side and channel == GPS and far and type(m) == "table" and tonumber(m[1]) and tonumber(m[2]) and tonumber(m[3]) then
+            local k = table.concat({ m[1], m[2], m[3], far }, " ") -- we also hear every answer to every turtle: count each host once
+            if not known[k] and #hosts < 16 then known[k] = true; hosts[#hosts + 1] = { m[1], m[2], m[3], far } end -- more hosts than that take too long to compare
           end
         end
         local at
-        for a = 1, #hosts do for b = a + 1, #hosts do for c = b + 1, #hosts do at = at or place(hosts[a], hosts[b], hosts[c])
+        for a = 1, #hosts do for b = a + 1, #hosts do for c = b + 1, #hosts do if not at then
+          at = place(hosts[a], hosts[b], hosts[c])
           for _, p in ipairs(at and hosts or {}) do -- a fourth one settles which of the two it is
             if at and math.abs(math.sqrt((p[1] - at[1]) ^ 2 + (p[2] - at[2]) ^ 2 + (p[3] - at[3]) ^ 2) - p[4]) > 0.1 then at = nil end
           end
-        end end end
+        end end end end
         if at and not (here and here[1] == at[1] and here[2] == at[2] and here[3] == at[3]) then
           here = at
           local f = fs.open("hive.pos", "w"); f.write(textutils.serialize(at)); f.close()
