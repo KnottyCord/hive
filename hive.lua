@@ -31,6 +31,7 @@
 --                        "all" searches every height: use it outside the Overworld
 --                        "scan" (or GEO SCANNER in its settings) lets it look through rock with a Geo Scanner of Advanced
 --                        Peripherals: fewer tunnels, and it digs straight to the ores you chose; with "all" to every ore
+--                        The control room switches it too, for one miner or all of them: SCANNER on the ORES page
 --   hive scout 5x5 [x y z]  finds Allthemodium in the Mining Dimension: 5 chunks ahead, 5 to the right. It never digs that ore
 --                        (only a player can), it lists where every vein is: on its screen, under STATS > RARE and in hive find.
 --                        x y z is its dock (F3), not needed with a GPS. Give it a Geo Scanner of Advanced Peripherals; with a
@@ -530,6 +531,11 @@ if job == "base" then
     return ores[key] ~= false
   end
   local function forAll(key) for _, own in pairs(ores.own) do own[key] = nil end end
+  local function scans(id) -- a miner's scanner: what was chosen here, else what the miner has itself
+    local own = ores.own[id] and ores.own[id].scan
+    if own ~= nil then return own end
+    return crew[id].scan
+  end
   local function oresOf(id) return id and ores.one[id] or ores.all end
   local function filters() -- built-in ones, then your own
     local list = {}
@@ -571,6 +577,7 @@ if job == "base" then
     if type(set.wood) == "string" then ores.own[id].wood = set.wood end
     if type(set.seeds) == "boolean" then ores.own[id].seeds = set.seeds end
     if type(set.storage) == "boolean" then ores.own[id].storage = set.storage end
+    if type(set.scan) == "boolean" then ores.own[id].scan = set.scan end
     saveOres()
   end
   local typing, hint, sure -- text in the ADD page, result shown on the main page, name confirmed although unknown
@@ -1051,6 +1058,16 @@ if job == "base" then
     local foots = { { "ADD ORE", colors.blue, function() typing, hint, sure = "", nil, nil end },
       { (all and "+" or "-") .. "EVERYTHING", all and colors.green or colors.gray, function() toggle("other") end } }
     if not picked then foots[3] = { "SPLIT WORK", colors.purple, split } end
+    local able, on, wait = {}, true, false -- miners that know about the scanner
+    for _, id in ipairs(picked and { picked } or miners()) do
+      if crew[id].scan ~= nil then able[#able + 1] = id; on = on and scans(id); wait = wait or scans(id) ~= crew[id].scan end
+    end
+    if able[1] then -- orange: still on its way home to change over
+      foots[#foots + 1] = { on and "SCANNER ON" or "SCANNER OFF", wait and colors.orange or on and colors.green or colors.gray, function()
+        for _, id in ipairs(able) do ores.own[id] = ores.own[id] or {}; ores.own[id].scan = not on end
+        saveOres()
+      end }
+    end
     u.row(h - 1, 2, foots)
     u.show()
   end
@@ -1533,6 +1550,7 @@ if job == "base" then
         local r = runs[a] or {}
         runs[a] = r
         if b.run and b.run ~= r.last then
+          if not b.boss and ores.own[a] then ores.own[a].scan = nil end -- the job was typed in again
           if r[b.run] then twins[a] = { at = os.clock(), text = twins[a] and twins[a].text or b.name == before.name and "Two turtles named " .. b.name .. " share it" or before.name .. " and " .. b.name .. " share it" } end
           r[b.run], r.last = true, b.run
         end
@@ -1557,6 +1575,7 @@ if job == "base" then
         end
         if b.ores and b.ores ~= oresOf(a) then rednet.send(a, { ores = oresOf(a) }, PROTO) end
         if b.storage ~= nil and b.storage ~= pref(a, "storage") then rednet.send(a, { storage = pref(a, "storage") }, PROTO) end
+        if b.scan ~= nil and b.scan ~= scans(a) then rednet.send(a, { scan = scans(a) }, PROTO) end
         if b.wood and b.wood ~= pref(a, "wood") then rednet.send(a, { wood = pref(a, "wood") }, PROTO) end
         if b.crops then
           if not b.boss or #words(ores.farm[a] or "") ~= #words(b.crops) then ores.farm[a] = nil end -- the job was typed in again
@@ -1892,9 +1911,10 @@ local function panel()
       if next(changed) then st.edit = { n = math.random(1, 1e9), set = changed } end -- the control room has to agree, see handle()
       save()
     elseif not ui.pending() then
+      if d.job == "mine" then set.scan = d.scan end
       if set.crops then table.insert(args, 1, (set.crops:gsub(" ", ","))) end
       table.insert(args, 1, d.job == "magic" and "farm" or d.job)
-      ui.setup({ args = args, set = set, same = d.same, order = d.order or d.same and st.order or "go" })
+      ui.setup({ args = args, set = set, same = d.same, quiet = d.quiet, order = d.order or d.same and st.order or "go" })
     end
     home()
   end
@@ -2046,12 +2066,13 @@ local function panel()
     end)
   end
   local OWN = { name = true, place = true, shift = true, same = true, job = true } -- never copied: they belong to one turtle and its dock
-  function ui.take(new) -- another turtle sends us its settings; returns what to tell it
+  function ui.take(new, quiet) -- quiet: the control room did it, no need to tell it; another turtle sends us its settings; returns what to tell it
     local same = kind() == new.job
     if not info(new.job) or new.job == "gps" or not same and st.job ~= "none" then return "has another job" end
     if not ui.ready or ui.pending() then return "busy, try later" end
     local d = draft(new.job, same)
     for k, v in pairs(new) do if not OWN[k] and type(v) == type(d[k]) then d[k] = v end end
+    d.quiet = quiet
     if not same then d.order = "home" end -- a new job from afar: nobody checked its dock, so it waits for START or GO
     apply(d)
     return "done"
@@ -2371,7 +2392,7 @@ else
     end
     if args.dock then st.home, st.y0 = nil, nil end -- typed in: look again which way we stand
     for k, v in pairs(setup.set) do st[k] = v end
-    st.order, st.edit = setup.order, { n = math.random(1, 1e9), set = setup.set }
+    st.order, st.edit = setup.order, not setup.quiet and { n = math.random(1, 1e9), set = setup.set }
   elseif job == "none" then st.size = 1 end
   local f = job == "gps" and fs.open(STATE, "r")
   if f then -- only for a while: what we were doing goes on afterwards
@@ -4536,7 +4557,7 @@ local function handle(from, m)
   local isOrder = m.order == "go" or m.order == "home"
   local crops = st.job == "farm" and type(m.crops) == "string" and #words(m.crops) == st.size and m.crops
   local call = type(m.call) == "table" and m.call
-  if not (isOrder or crops or call or type(m.seeds) == "boolean" or type(m.storage) == "boolean" or type(m.ores) == "string" or type(m.wood) == "string" or type(m.code) == "string") then return end
+  if not (isOrder or crops or call or type(m.seeds) == "boolean" or type(m.storage) == "boolean" or type(m.scan) == "boolean" or type(m.ores) == "string" or type(m.wood) == "string" or type(m.code) == "string") then return end
   if not st.base then st.base = from end
   if st.base ~= from then return end
   if type(m.ores) == "string" then st.ores = m.ores end
@@ -4544,6 +4565,10 @@ local function handle(from, m)
   if crops and crops ~= st.crops then st.crops, st.full, st.grow, st.fresh = crops, false, nil, true end -- fresh: start the next round now
   if type(m.seeds) == "boolean" then st.seeds = m.seeds end
   if type(m.storage) == "boolean" then st.storage = m.storage; if not m.storage then st.linked = nil end end
+  if type(m.scan) == "boolean" and st.job == "mine" and not st.scout and not st.edit and ui.take and m.scan ~= (st.scan or false) then
+    local ok, why = pcall(ui.take, { job = "mine", scan = m.scan }, true) -- other tunnels: it comes home first. When busy, the control room asks again
+    if not ok then ui.complain(tostring(why)) end
+  end
   if call and st.job == "tank" and type(call.x) == "number" and type(call.y) == "number" and type(call.z) == "number" and call.id then
     if st.home and math.abs(call.x - st.home.x) + math.abs(call.z - st.home.z) > 500 then return end -- in another dimension, or too far to fly
     calls[call.id] = { id = call.id, name = tostring(call.name), x = call.x, y = call.y, z = call.z, need = call.need ~= false, cans = tonumber(call.cans) or 0, at = os.clock() }
@@ -4598,7 +4623,9 @@ local function radio()
         or not st.home and not st.placed and state:find("^! Lost") and (" (%d ahead, %d right, %d down from its dock)"):format(st.a, st.b, -st.y) or ""
       local rare
       if st.scout then rare = {}; for i, v in ipairs(ui.rare) do rare[i] = { v.x, v.y, v.z, v.n, v.name } end end
-      rednet.broadcast({ run = RUN, pos = pos, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
+      local scan
+      if st.job == "mine" and not st.scout then scan = st.scan or false end
+      rednet.broadcast({ scan = scan, run = RUN, pos = pos, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         rare = rare, nogps = st.nogps, quiet = st.chunky and 300 or nil, ores = st.job == "mine" and not st.scout and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
         job = st.job, kind = ui.kind and ui.kind(), box = st.box, need = hungry() or nil, cans = not st.linked and st.a == 0 and st.b == 0 and st.y == 0 and st.cans or nil, storage = st.storage ~= false, linked = st.linked, home = st.home,
