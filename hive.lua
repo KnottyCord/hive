@@ -4,6 +4,8 @@
 --   hive                 on a turtle: its own screen. Choose the job there, set everything up, start and stop it, see what
 --                        went wrong. Arrow keys, Enter and Backspace; advanced turtles also take clicks. The lines below
 --                        do the same by typing
+--                        COPY TO OTHER TURTLES there gives the same settings to the turtles you pick from a list: those with
+--                        the same job, and those without a job, which then wait for START. Each keeps its name and its place
 --   hive farm crop [plots] farm turtle: wheat, carrot, potato, beetroot, melon, pumpkin or a full seed id
 --                        plots of 9x9: 4 is a line of four straight ahead, 3x3 is a square (ahead x right), up to 10x10
 --                        wheat,carrot,melon gives every plot its own crop, in turn; the FARM page changes them later
@@ -41,7 +43,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 56 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 57 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -54,7 +56,7 @@ local KNOWN = { tin = { 20, 110 }, zinc = { 12, 50 }, silver = { -20, 12 }, lead
   sapphire = { 20, 200 }, peridot = { 20, 110 }, fluorite = { 20, 140 }, cinnabar = { 20, 140 }, salt = { 20, 140 },
   sulfur = { -36, -4 } }
 for n in ("antimony arcane_crystal black_quartz certus_quartz quartz dark inferium prosperity lignite_coal mithril monazite tungsten uraninite xychorium ancient_debris clay obsidian glowstone"):gmatch("%S+") do KNOWN[n] = {} end
-local ALIAS = { aluminium = "aluminum", lapis_lazuli = "lapis", nickle = "nickel", debris = "ancient_debris", certus = "certus_quartz" }
+local ALIAS = { aluminium = "aluminum", lapis_lazuli = "lapis", nickle = "nickel", debris = "ancient_debris", certus = "certus_quartz", nether_quartz = "quartz" }
 -- tin, tin ore, alltheores:deepslate_tin_ore, nether_tin_ore and #c:ores/tin all become tin
 local function normal(text)
   text = text:lower():gsub("^#", ""):gsub("^.*[:/]", "")
@@ -1630,7 +1632,7 @@ if job ~= "gps" and job ~= "tree" and job ~= "mine" and job ~= "farm" and job ~=
 end
 if not turtle then error("This job needs a turtle", 0) end
 -- From here on the screen belongs to panel(). Problems are remembered for it, also over a restart.
-local ui = { trouble = {} } -- stuck: waiting for a person after an error; redock: somebody put us back on the dock
+local ui = { trouble = {}, near = {}, answers = {} } -- stuck: waiting for a person after an error; redock: somebody put us back on the dock
 if fs.exists("hive.log") then
   local f = fs.open("hive.log", "r"); ui.trouble = textutils.unserialize(f.readAll()) or {}; f.close()
 end
@@ -1764,7 +1766,7 @@ local function panel()
     elseif not ui.pending() then
       if set.crops then table.insert(args, 1, (set.crops:gsub(" ", ","))) end
       table.insert(args, 1, d.job == "magic" and "farm" or d.job)
-      ui.setup({ args = args, set = set, same = d.same, order = d.same and st.order or "go" })
+      ui.setup({ args = args, set = set, same = d.same, order = d.order or d.same and st.order or "go" })
     end
     home()
   end
@@ -1819,8 +1821,9 @@ local function panel()
     end
     open(function(me)
       local rows, find = {}, normal((me.text:gsub("%s+-?%d+", ""):gsub("%s+$", ""):gsub("%s+", "_")))
-      for _, o in ipairs(search(list, find, function(o) return o end)) do
-        rows[#rows + 1] = button((chosen(o) and "[x] " or "[ ] ") .. (o == "other" and "every other ore" or pretty(o)), function()
+      local function called(o) return o == "quartz" and "nether_quartz" or o end
+      for _, o in ipairs(search(list, find, called)) do
+        rows[#rows + 1] = button((chosen(o) and "[x] " or "[ ] ") .. (o == "other" and "every other ore" or pretty(called(o))), function()
           local _, _, _, lo, hi = checkOre(o, st.seen)
           flip(o, not BAND[o] and lo and ("%s@%d@%d"):format(o, lo, hi) or o)
           if me.text ~= "" then me.text, me.at = "", 1 end
@@ -1913,6 +1916,51 @@ local function panel()
       return { title = "WHAT SHOULD I DO?", rows = rows, foot = st.job == "none" and "Up/Down, then Enter" or "Forgets the old job. Backspace: back" }
     end)
   end
+  local OWN = { name = true, place = true, shift = true, same = true, job = true } -- never copied: they belong to one turtle and its dock
+  function ui.take(new) -- another turtle sends us its settings; returns what to tell it
+    local same = kind() == new.job
+    if not info(new.job) or new.job == "gps" or not same and st.job ~= "none" then return "has another job" end
+    if not ui.ready or ui.pending() then return "busy, try later" end
+    local d = draft(new.job, same)
+    for k, v in pairs(new) do if not OWN[k] and type(v) == type(d[k]) then d[k] = v end end
+    if not same then d.order = "home" end -- a new job from afar: nobody checked its dock, so it waits for START or GO
+    apply(d)
+    return "done"
+  end
+  local function copies() -- our settings for other turtles, picked from those we hear
+    local ids, shown, picked, sent = {}, {}, {}, nil -- a row never moves while the page is open: newcomers go to the end
+    open(function(me)
+      if ui.pending() then return { title = "COPY MY SETTINGS TO", head = { "Wait until I am home and have my own", "new settings." }, rows = { button("BACK", close) } } end
+      local rows, new, chosen = {}, {}, 0
+      for id, c in pairs(ui.near) do
+        if not shown[id] and (c.kind == kind() or c.kind == "none") and not (c.boss and st.base and c.boss ~= st.base) and os.clock() - c.at < 30 then shown[id] = true; new[#new + 1] = id end
+      end
+      table.sort(new)
+      for _, id in ipairs(new) do ids[#ids + 1] = id end
+      for _ in pairs(picked) do chosen = chosen + 1 end
+      if sent and os.clock() - sent.last >= 2 and os.clock() - sent.at < 20 then -- again until it answers: it may be asking the GPS just now
+        sent.last = os.clock()
+        for id in pairs(sent.to) do if not ui.answers[id] then rednet.send(id, { copy = sent.set, n = ui.answers.n, boss = st.base }, PROTO) end end
+      end
+      if ids[1] then
+        rows[1] = button(("SEND TO %d TURTLE%s"):format(chosen, chosen == 1 and "" or "S"), function()
+          if chosen == 0 then return end
+          ui.answers = { n = math.random(1, 1e9) }
+          sent = { at = os.clock(), last = -9, set = draft(kind(), true), to = {} }
+          for id in pairs(picked) do sent.to[id] = true end
+        end, chosen > 0 and colors.lime or colors.gray)
+        rows[2] = button((chosen == #ids and "[x]" or "[ ]") .. " ALL OF THEM", function() for _, id in ipairs(ids) do picked[id] = chosen < #ids or nil end end)
+        if not me.ready then me.ready, me.at = true, 2 end
+      end
+      for _, id in ipairs(ids) do
+        rows[#rows + 1] = { text = (picked[id] and "[x] " or "[ ] ") .. ui.near[id].name, go = function() picked[id] = not picked[id] or nil end,
+          value = sent and sent.to[id] and (ui.answers[id] or os.clock() - sent.at < 20 and "sending" or "no answer") or ui.near[id].kind == "none" and "no job yet" or nil }
+      end
+      return { title = "COPY MY SETTINGS TO", rows = rows, foot = "Enter: on/off   Backspace: back",
+        head = not rednet.isOpen() and { "! I have no wireless or ender modem" } or not ids[1] and { "I hear no turtle with my job, and none", "without a job. Wait a few seconds." }
+          or { "Each one keeps its name and place" .. (st.job == "mine" and not st.scout and "," or ""), st.job == "mine" and not st.scout and "and how far to the right it begins." or nil } }
+    end)
+  end
   local function problems()
     open(function()
       local rows = {}
@@ -1959,6 +2007,7 @@ local function panel()
     rows[#rows + 1] = st.order == "go" and button("STOP AND COME HOME", function() st.order = "home"; save() end) or button("START WORKING", function() st.order = "go"; save() end)
     if st.scout then rows[#rows + 1] = button(("RARE ORES (%d)"):format(#ui.rare), rares) end
     rows[#rows + 1] = button("SETTINGS", function() settings(draft(kind(), true)) end)
+    if st.job ~= "gps" then rows[#rows + 1] = button("COPY TO OTHER TURTLES", copies) end
     rows[#rows + 1] = button("PROBLEMS" .. (ui.trouble[1] and " (" .. #ui.trouble .. ")" or ""), problems)
     rows[#rows + 1] = button("BROUGHT HOME", items)
     if st.nogps and st.job ~= "gps" then rows[#rows + 1] = button("BUILD A GPS HERE", function() settings(draft("gps")) end, colors.lime) end
@@ -1966,6 +2015,7 @@ local function panel()
     return { title = (os.getComputerLabel() or "") .. "  " .. (info(kind()) or { "", "" })[2], head = head, rows = rows, foot = "Up/Down, Enter.  Hold Ctrl+T: quit" }
   end)
   if st.job == "none" then jobs() end
+  ui.kind = kind
 
   local function draw()
     local me = stack[#stack]
@@ -4246,6 +4296,17 @@ end
 -- ponytail: rednet ids can be faked by a determined player; sign the messages if that ever matters.
 local function handle(from, m)
   if type(m) == "table" and m.state and m.job == "tank" then st.tanker = true end
+  if type(m) == "table" and m.state and m.job then ui.near[from] = { name = tostring(m.name), kind = m.kind or m.job, boss = m.boss, at = os.clock() } end
+  if type(m) == "table" and m.copied and m.copied == ui.answers.n then ui.answers[from] = tostring(m.answer) end
+  if type(m) == "table" and type(m.copy) == "table" and ui.take then -- settings of another turtle; it repeats them until it hears our answer
+    if not ui.took or ui.took.n ~= m.n then
+      local _, answer = nil, "has another boss"
+      if not (m.boss and st.base and m.boss ~= st.base) then _, answer = pcall(ui.take, m.copy) end
+      ui.took = { n = m.n, answer = answer }
+    end
+    rednet.send(from, { copied = m.n, answer = ui.took.answer }, PROTO)
+    return
+  end
   if type(m) ~= "table" or m.state then return end -- m.state: another turtle reporting, not an order
   if st.edit and (not st.base or st.base == from) then
     if m.took == st.edit.n then st.base, st.edit = from, nil; save()
@@ -4319,7 +4380,7 @@ local function radio()
       rednet.broadcast({ run = RUN, pos = pos, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         rare = rare, nogps = st.nogps, quiet = st.chunky and 300 or nil, ores = st.job == "mine" and not st.scout and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
-        job = st.job, box = st.box, need = hungry() or nil, storage = st.storage ~= false, linked = st.linked, home = st.home,
+        job = st.job, kind = ui.kind and ui.kind(), box = st.box, need = hungry() or nil, storage = st.storage ~= false, linked = st.linked, home = st.home,
         crops = st.crops, grow = st.grow, pond = st.job == "farm" and (st.pond and "endless" or st.leak or count("minecraft:water_bucket") .. " of 2 buckets") or nil, cols = st.plots and st.plots[2], seeds = st.job == "farm" and st.seeds ~= false or nil,
         wood = st.job == "tree" and st.wood or nil, boss = st.base, refused = refused, edit = st.edit }, PROTO)
       ui.heard = true
@@ -4342,6 +4403,7 @@ local function work()
   if job == "none" or st.job == "none" then
     autostart("resume"); save()
     say("No job yet")
+    ui.ready = true
     while not pending do sleep(1) end
     install()
   end
@@ -4376,6 +4438,7 @@ local function work()
     if not rednet.isOpen() then st.order = "go" end
   end
   local idle = "Docked"
+  ui.ready = true -- we know where we are: from now on others may send us settings
   while true do
     local ok, r
     if pending then

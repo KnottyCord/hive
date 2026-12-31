@@ -409,7 +409,7 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
     end
     if S.gps then return T.a, T.y + (S.mining or 70), T.b end end }, http = { get = function() pause(0.2); return S.web and { readAll = function() return S.web end, close = function() end } end },
   rednet = { open = function() S.open = true end, isOpen = function() return S.open == true end, broadcast = function(m) S.last = m; S.casts = (S.casts or 0) + 1 end, send = function(to, m) S.sent = S.sent or {}; S.sent[#S.sent + 1] = { to, m } end, host = function() end,
-    receive = function(_, t) if S.open and S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return 1, m end pause(t) end },
+    receive = function(_, t) if S.open and S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return m.from or 1, m end pause(t) end },
   os = { clock = function() return clock end, epoch = function() return clock * 1000 end, getComputerID = function() return 7 end, getComputerLabel = function() return S.label end, setComputerLabel = function(l) S.label = l end,
     queueEvent = function() end, time = function() return 0 end, day = function() return 1 end, startTimer = function() return 0 end, date = function() return "12:00" end,
     pullEvent = function() local me = coroutine.running(); if inbox[me] and inbox[me][1] then return table.unpack(table.remove(inbox[me], 1), 1, 6) end S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
