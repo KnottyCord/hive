@@ -20,7 +20,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 43 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 44 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -2488,6 +2488,7 @@ local function handle(from, m)
   if crops and crops ~= st.crops then st.crops, st.full, st.grow, st.fresh = crops, false, nil, true end -- fresh: start the next round now
   if type(m.seeds) == "boolean" then st.seeds = m.seeds end
   if call and st.job == "tank" and type(call.x) == "number" and type(call.y) == "number" and type(call.z) == "number" and call.id then
+    if st.home and math.abs(call.x - st.home.x) + math.abs(call.z - st.home.z) > 500 then return end -- in another dimension, or too far to fly
     calls[call.id] = { id = call.id, name = tostring(call.name), x = call.x, y = call.y, z = call.z, at = os.clock() }
     return
   end
