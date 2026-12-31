@@ -49,7 +49,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1] or pocket and "find"
-local BUILD = 62 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 64 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -3396,7 +3396,15 @@ function ui.scan(r) -- everything up to r blocks away, x to the east and z to th
   local why = "no answer"
   for _ = 1, 10 do
     tool("scanner")
-    local ok, list, reason = pcall(function() return peripheral.find("geo_scanner").scan(r) end)
+    local ok, list, reason = pcall(function()
+      local g = peripheral.find("geo_scanner")
+      local see = g.scanBlocks or g.scan -- Advanced Peripherals 0.8, and before
+      if see then return see(r) end
+      local can = {}
+      for name in pairs(g) do can[#can + 1] = name end
+      table.sort(can)
+      error("it only knows " .. table.concat(can, ", "), 0)
+    end)
     if list == "Terminated" then error(list, 0) end
     if ok and type(list) == "table" then return list end
     why = ok and reason or list
