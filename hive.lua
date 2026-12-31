@@ -4,6 +4,12 @@
 --   hive farm crop [plots] farm turtle: wheat, carrot, potato, beetroot, melon, pumpkin or a full seed id
 --                        plots of 9x9: 4 is a line of four straight ahead, 3x3 is a square (ahead x right)
 --                        wheat,carrot,melon gives every plot its own crop, in turn; the FARM page changes them later
+--   hive magic crop [plots]  Mystical Agriculture farm: hive magic iron,gold 2x1. A farm that also puts growth accelerators
+--                        under the crops, upgrades the soil, fertilizes, and makes its own seeds on an infusion altar
+--                        that it builds behind the field (keep the 9 blocks behind plot 1 free)
+--   any turtle with an RS Bridge (Advanced Peripherals, on your Refined Storage) UNDER its dock empties its chest into
+--                        the storage, and orders or crafts what it needs. Miners need the shaft below them: put the
+--                        bridge on their pickaxe side instead, there it orders but does not craft
 --   hive ranch animal [size] [keep]  breeds cow, sheep, pig, chicken or goat in a fenced pen (5x5), keeps 8 adults
 --   hive tank            brings lava or coal from the chest behind it to every turtle that runs low (needs the GPS);
 --                        a diamond pickaxe lets it cut leaves in its way, it never digs anything else;
@@ -20,7 +26,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 45 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 46 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -831,6 +837,7 @@ if job == "base" then
     if not farms[1] then
       u.put(2, 6, "No farm turtle yet", colors.lightGray)
       u.put(2, 8, "On a turtle, type: hive farm wheat 2x2", colors.lightGray)
+      u.put(2, 9, "or for Mystical Agriculture: hive magic inferium", colors.lightGray)
       return u.show()
     end
     local id = farms[farmAt % #farms + 1]
@@ -865,7 +872,7 @@ if job == "base" then
       end }
     end
     u.row(h - 4, 2, list)
-    list = { { ores.seeds and "EXTRA SEEDS: KEEP" or "EXTRA SEEDS: THROW", ores.seeds and colors.green or colors.brown, function() ores.seeds = not ores.seeds or nil; saveOres() end } }
+    list = { { ores.seeds ~= false and "EXTRA SEEDS: KEEP" or "EXTRA SEEDS: THROW", ores.seeds ~= false and colors.green or colors.brown, function() ores.seeds = ores.seeds == false; saveOres() end } }
     if farms[2] then list[2] = { ("NEXT FARM %d/%d >"):format(farmAt % #farms + 1, #farms), colors.blue, function() farmAt, plotAt = farmAt + 1, nil end } end
     u.row(h - 1, 2, list)
     u.show()
@@ -1040,7 +1047,7 @@ if job == "base" then
         if b.crops then
           if not b.boss or #words(ores.farm[a] or "") ~= #words(b.crops) then ores.farm[a] = nil end -- the job was typed in again
           local crops = ores.farm[a] ~= b.crops and ores.farm[a] or nil
-          if crops or (b.seeds or false) ~= (ores.seeds or false) then rednet.send(a, { crops = crops, seeds = ores.seeds or false }, PROTO) end
+          if crops or (b.seeds or false) ~= (ores.seeds ~= false) then rednet.send(a, { crops = crops, seeds = ores.seeds ~= false }, PROTO) end
         end
         if b.need and b.home and not away[a] then -- ask the tankers
           for id, c in pairs(crew) do
@@ -1179,11 +1186,132 @@ if job == "base" then
 end
 
 ---------------------------------------------------------------- TURTLES
+if job == "magic" then
+  if not args[2] or tonumber(args[2]) then table.insert(args, 2, "inferium") end
+  job, args[1] = "farm", "farm"
+  args.magic = true -- so that "coal" or "nether" can only mean the mystical crop
+end
 if job ~= "tree" and job ~= "mine" and job ~= "farm" and job ~= "ranch" and job ~= "tank" and job ~= "resume" then
-  print("Usage:\n hive base\n hive farm crop [plots]\n hive ranch animal [size] [keep]\n hive tank\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all]\n hive gps x y z")
+  print("Usage:\n hive base\n hive farm crop [plots]\n hive magic crop [plots]\n hive ranch animal [size] [keep]\n hive tank\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all]\n hive gps x y z")
   return
 end
 if not turtle then error("This job needs a turtle", 0) end
+
+---------------------------------------------------------------- MYSTICAL AGRICULTURE AND THE STORAGE NETWORK
+-- seed, tier, and what the infusion altar wants four of (beside four essences of that tier). - = the turtle only plants it.
+-- A number is a mob: four soul jars with that many souls, which a Soul Extractor fills from its drops.
+-- ">" means: the first of these that exists in the pack. Made from the ATM10 7.x scripts and Mystical Agriculture 8.0.30.
+local MA = "mysticalagriculture:"
+local MAGIC, JAR = {}, MA .. "soul_jar"
+local function full(id) return (id:gsub("mc:", "minecraft:"):gsub("ma:", MA):gsub("mg:", "mysticalagradditions:"):gsub("ac:", "allthecompressed:")) end
+for name, tier, mat in ([[
+air 1 ma:air_agglomeratio deepslate 1 mc:deepslate dirt 1 mc:dirt earth 1 ma:earth_agglomeratio fire 1 ma:fire_agglomeratio ice 1 mc:ice inferium 1 -
+stone 1 mc:stone water 1 ma:water_agglomeratio wood 1 #mc:logs aluminum 2 #c:ingots/aluminum amethyst 2 mc:amethyst_shard apatite 2 #c:gems/apatite
+armadillo 2 6 basalt 2 #chisel:basalt chicken 2 8 coal 2 mc:coal coral 2 ma:coral_agglomeratio cow 2 8 dye 2 ma:dye_agglomeratio fish 2 6
+grains_of_infinity 2 enderio:grains_of_infinity honey 2 ma:honey_agglomeratio kivi 2 xycraft_world:kivi limestone 2 #ma:material/limestone
+marble 2 #ma:material/marble menril 2 integrateddynamics:menril_berries nature 2 ma:nature_agglomeratio nether 2 ma:nether_agglomeratio pig 2 8
+rubber 2 #c:rubber saltpeter 2 #c:dusts/saltpeter sheep 2 8 silicon 2 #c:silicon slime 2 12 squid 2 6 sulfur 2 #c:dusts/sulfur turtle 2 6
+unexplored_wood 2 #regions_unexplored:logs azure_silver 3 #c:ingots/azure_silver black_quartz 3 #c:gems/black_quartz
+brass 3 ac:brass_block_1x>alltheores:brass_block bronze 3 ac:bronze_block_1x>#c:storage_blocks/bronze
+certus_quartz 3 ac:certus_quartz_block_1x>ae2:quartz_block conductive_alloy 3 ac:conductive_alloy_block_1x>#c:storage_blocks/conductive_alloy
+copper 3 #c:ingots/copper copper_alloy 3 ac:copper_alloy_block_1x>#c:storage_blocks/copper_alloy creeper 3 10 crimson_iron 3 #c:ingots/crimson_iron
+darkstone 3 forbidden_arcanus:darkstone glowstone 3 #c:dusts/glowstone graphite 3 ac:graphite_block_1x>bigreactors:graphite_block iron 3 #c:ingots/iron
+lead 3 #c:ingots/lead nether_quartz 3 #c:gems/quartz obsidian 3 mc:obsidian prismarine 3 ma:prismarine_agglomeratio rabbit 3 6
+redstone 3 #c:dusts/redstone redstone_alloy 3 ac:redstone_alloy_block_1x>#c:storage_blocks/redstone_alloy silver 3 #c:ingots/silver skeleton 3 10
+sky_stone 3 ae2:sky_stone_block spider 3 10 tin 3 #c:ingots/tin xychorium_gem 3 #c:gems/xychorium zinc 3 #c:ingots/zinc zombie 3 10 blaze 4 10
+blazing_crystal 4 ac:blazing_crystal_block_1x>#c:storage_blocks/blazing_crystal breeze 4 4
+compressed_iron 4 ac:compressed_iron_block_1x>#c:storage_blocks/compressed_iron constantan 4 ac:constantan_block_1x>#c:storage_blocks/constantan
+dark_steel 4 ac:dark_steel_block_1x>#c:storage_blocks/dark_steel electrum 4 ac:electrum_block_1x>#c:storage_blocks/electrum end 4 ma:end_agglomeratio
+enderman 4 8 energetic_alloy 4 ac:energetic_alloy_block_1x>#c:storage_blocks/energetic_alloy
+energized_steel 4 ac:energized_steel_block_1x>#c:storage_blocks/energized_steel experience 4 - fluix 4 ac:fluix_block_1x>ae2:fluix_block
+fluorite 4 #c:gems/fluorite ghast 4 4 gold 4 #c:ingots/gold hop_graphite 4 #c:dusts/hop_graphite invar 4 ac:invar_block_1x>#c:storage_blocks/invar
+lapis_lazuli 4 #c:gems/lapis nickel 4 #c:ingots/nickel osmium 4 #c:ingots/osmium peridot 4 #c:gems/peridot
+pulsating_alloy 4 ac:pulsating_alloy_block_1x>#c:storage_blocks/pulsating_alloy
+refined_glowstone 4 ac:refined_glowstone_block_1x>mekanism:block_refined_glowstone
+refined_obsidian 4 ac:refined_obsidian_block_1x>mekanism:block_refined_obsidian ruby 4 #c:gems/ruby sapphire 4 #c:gems/sapphire
+soularium 4 ac:soularium_block_1x>#c:storage_blocks/soularium soulium 4 ma:soulium_dust steel 4 ac:steel_block_1x>#c:storage_blocks/steel
+uranium 4 #c:ingots/uranium cyanite 5 ac:cyanite_block_1x>bigreactors:cyanite_block diamond 5 #c:gems/diamond emerald 5 #c:gems/emerald
+end_steel 5 ac:end_steel_block_1x>#c:storage_blocks/end_steel entro 5 ac:entro_block_1x iridium 5 #c:ingots/iridium netherite 5 mc:netherite_ingot
+niotic_crystal 5 ac:niotic_crystal_block_1x>#c:storage_blocks/niotic_crystal platinum 5 #c:ingots/platinum sky_steel 5 ac:sky_steel_block_1x
+spirited_crystal 5 ac:spirited_crystal_block_1x>#c:storage_blocks/spirited_crystal uraninite 5 powah:uraninite
+vibrant_alloy 5 ac:vibrant_alloy_block_1x>#c:storage_blocks/vibrant_alloy wither_skeleton 5 8 yellorium 5 #c:ingots/yellorium
+dragon_egg 6 mg:dragon_scale nether_star 6 mc:nether_star nitro_crystal 6 ac:nitro_crystal_block_1x>#c:storage_blocks/nitro_crystal
+allthemodium 7 #c:storage_blocks/allthemodium unobtainium 7 #c:storage_blocks/unobtainium vibranium 7 #c:storage_blocks/vibranium
+]]):gmatch("(%S+) (%d) (%S+)") do 
+  local souls = mat:match("^%d+$")
+  if souls then mat = ('%s{"%s":{type:"%s%s",souls:%s.0d}}'):format(JAR, JAR, MA, name, souls) elseif mat == "-" then mat = nil else mat = full(mat) end
+  MAGIC[name] = { name = name, tier = tonumber(tier), mat = mat, mob = souls ~= nil }
+ end
+local TIERS = { "inferium", "prudentium", "tertium", "imperium", "supremium" }
+local INFERIUM, ACCEL, ALTAR, PEDESTAL = MA .. "inferium_seeds", MA .. "inferium_growth_accelerator", MA .. "infusion_altar", MA .. "infusion_pedestal"
+local ESSENCE = { [6] = "mysticalagradditions:insanium_essence", [7] = "mysticalagradditions:insanium_block" }
+for t, name in ipairs(TIERS) do ESSENCE[t] = MA .. name .. "_essence" end
+local FERTILIZERS = { MA .. "mystical_fertilizer", MA .. "fertilized_essence" }
+local function seedId(m) return (m.tier == 6 and "mysticalagradditions:" or MA) .. m.name .. "_seeds" end
+local function magic(id) return MAGIC[id:match("^mystical%w+:(.+)_seeds$") or id:match("^mystical%w+:(.+)_crop$") or ""] end
+local function cruxOf(m) -- tiers 6 and 7 only grow with their own block under the farmland
+  return m.tier == 6 and "mysticalagradditions:" .. m.name .. "_crux" or m.tier == 7 and "kubejs:magical_soil" or nil
+end
+local function farmlandOf(m) -- essence worth putting on the soil: +10% harvest up to tier 4; inferium itself just gives more on better soil
+  local tier = m.name == "inferium" and 3 or m.tier
+  return tier <= 4 and tier or nil
+end
+
+-- What a turtle can craft itself: how many it makes, the grid row by row, the ingredients ("a|b": either will do)
+local RECIPES = {}
+for name, makes, grid, rest in ([[
+mc:oak_planks 4 a........ a=mc:oak_log
+mc:stick 4 a..a..... a=#mc:planks|mc:oak_planks
+mc:torch 4 a..b..... a=mc:coal|mc:charcoal b=mc:stick
+mc:diamond_hoe 1 aa..b..b. a=#c:gems/diamond b=mc:stick
+mc:bucket 1 a.a.a.... a=#c:ingots/iron
+mc:shears 1 .a.a..... a=#c:ingots/iron
+mc:bone_meal 3 a........ a=mc:bone
+mc:red_wool 1 ab....... a=mc:red_dye b=mc:white_wool
+ma:infusion_altar 1 gwg.s.sss g=#c:ingots/gold w=mc:red_wool s=mc:stone
+ma:infusion_pedestal 1 gwg.s..s. g=#c:ingots/gold w=mc:red_wool s=mc:stone
+ma:infusion_crystal 1 ipipdpipi p=ma:prosperity_shard i=ma:inferium_essence d=#c:gems/diamond
+ma:prudentium_essence 1 .e.exe.e. e=ma:inferium_essence x=ma:master_infusion_crystal|ma:infusion_crystal
+ma:tertium_essence 1 .e.exe.e. e=ma:prudentium_essence x=ma:master_infusion_crystal|ma:infusion_crystal
+ma:imperium_essence 1 .e.exe.e. e=ma:tertium_essence x=ma:master_infusion_crystal|ma:infusion_crystal
+ma:supremium_essence 1 .e.exe.e. e=ma:imperium_essence x=ma:master_infusion_crystal|ma:infusion_crystal
+ma:prosperity_seed_base 1 .p.pwp.p. p=ma:prosperity_shard w=mc:wheat_seeds
+ma:prosperity_gemstone 1 .p.pdp.p. p=ma:prosperity_shard d=#c:gems/diamond
+ma:inferium_gemstone 1 gii...... g=ma:prosperity_gemstone i=ma:inferium_essence
+ma:inferium_growth_accelerator 3 isisgsisi i=ma:inferium_essence s=mc:stone g=ma:inferium_gemstone
+ma:inferium_seeds 1 iiiiwiiii i=ma:inferium_essence w=mc:wheat_seeds
+mg:insanium_essence 1 .e.exe.e. e=ma:supremium_essence x=ma:master_infusion_crystal|ma:infusion_crystal
+mg:insanium_block 1 eeeeeeeee e=mg:insanium_essence
+mc:diamond_block 1 ddddddddd d=#c:gems/diamond
+mg:nether_star_crux 1 esewdwese e=mg:insanium_essence s=mc:nether_star w=mg:withering_soul d=#c:storage_blocks/diamond|mc:diamond_block
+mg:dragon_egg_crux 1 ececdcece e=mg:insanium_essence c=mg:dragon_scale d=#c:storage_blocks/diamond|mc:diamond_block
+mg:nitro_crystal_crux 1 ecefdfece e=mg:insanium_essence c=powah:crystal_nitro f=powah:capacitor_nitro d=#c:storage_blocks/diamond|mc:diamond_block
+ma:soulium_seed_base 1 bd.d..... b=ma:prosperity_seed_base d=ma:soulium_dust
+ma:mystical_fertilizer 8 ififdfifi i=ma:inferium_essence f=ma:fertilized_essence d=#c:gems/diamond
+ma:nature_agglomeratio 1 ab.cd.... a=mc:pumpkin b=mc:potato c=mc:cactus d=mc:sugar_cane
+ma:nether_agglomeratio 1 ab.cd.... a=mc:netherrack b=mc:soul_sand c=mc:nether_bricks d=mc:nether_wart
+ma:dye_agglomeratio 1 ab.cd.... a=#c:dyes/cyan b=#c:dyes/orange c=#c:dyes/pink d=#c:dyes/lime
+ma:coral_agglomeratio 1 ab.cd.... a=mc:brain_coral_block b=mc:tube_coral_block c=mc:fire_coral_block d=mc:horn_coral_block
+ma:honey_agglomeratio 1 ab.ba.... a=mc:honey_bottle b=mc:honeycomb
+ma:end_agglomeratio 1 ab.ca.... a=mc:end_stone b=mc:chorus_fruit c=mc:purpur_block
+ma:prismarine_agglomeratio 1 ab.ba.... a=mc:prismarine_crystals b=mc:prismarine_shard
+ma:earth_agglomeratio 1 ab.cd.... a=mc:short_grass b=mc:gravel c=mc:dirt d=mc:clay_ball
+ma:air_agglomeratio 1 ab.cd.... a=mc:glass_bottle b=mc:gravel c=mc:dirt d=mc:clay_ball
+ma:water_agglomeratio 1 ab.cd.... a=mc:water_bucket b=mc:gravel c=mc:dirt d=mc:clay_ball
+ma:fire_agglomeratio 1 ab.cd.... a=mc:lava_bucket b=mc:gravel c=mc:dirt d=mc:clay_ball
+]]):gmatch("(%S+) (%d) (%S+) ([^\n]+)") do
+  local parts = {}
+  for key, what in rest:gmatch("(%S)=(%S+)") do parts[key] = what end
+  RECIPES[name] = { makes = tonumber(makes), grid = grid, parts = parts }
+end
+do
+  local list = {}
+  for name, r in pairs(RECIPES) do
+    for key, what in pairs(r.parts) do r.parts[key] = full(what) end
+    list[full(name)] = r
+  end
+  RECIPES = list
+end
 
 -- Equip pickaxe + modem from the inventory (a removed environment detector lands in the inventory)
 local function equipFrom(pattern, side)
@@ -1227,6 +1355,9 @@ else
   if job == "farm" then
     local list = {}
     for word in (args[2] or ""):lower():gmatch("[^,]+") do
+      local m = MAGIC[word] or MAGIC[word:match("^mystical%w+:(.+)_seeds$") or word:match("^(.+)_seeds$") or ""]
+      if m and not (CROPS[word] and not args.magic) then word = seedId(m)
+      elseif args.magic then error("I do not know the crop " .. word .. ". Write it like its seed: iron, nether_quartz, lapis_lazuli", 0) end
       word = word:gsub("^(%a+)s$", "%1"):gsub("oe$", "o")
       if not CROPS[word] and not word:find("^[%w_%.%-]+:[%w_/%.%-]+$") then list = {}; break end
       list[#list + 1] = word
@@ -1251,7 +1382,7 @@ else
   local depth = job == "mine" and math.max(0, tonumber(args[3]) or 20) or 0
   st = { job = job, crop = crop, crops = crops, keepers = keep, plots = plots, size = size, level = job == "tank" and 3 or -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = "home", finds = {} }
   if not os.getComputerLabel() then
-    os.setComputerLabel((({ tree = "Lumber-", farm = "Farm-", ranch = "Ranch-", tank = "Tanker-" })[job] or "Miner-") .. os.getComputerID())
+    os.setComputerLabel((({ tree = "Lumber-", farm = args.magic and "Magic-" or "Farm-", ranch = "Ranch-", tank = "Tanker-" })[job] or "Miner-") .. os.getComputerID())
   end
 end
 
@@ -1316,7 +1447,7 @@ local function names()
   for s = 1, 16 do local i = turtle.getItemDetail(s); if i then set[i.name] = true end end
   return set
 end
-local held = "pickaxe" -- the farm turtle swaps its pickaxe for a hoe when it has to till
+local held = peripheral.find("workbench") and "crafting_table" or "pickaxe" -- (stopped while crafting); the farm turtle swaps its pickaxe for a hoe when it has to till
 local function tool(kind)
   if held == kind then return true end
   for s = 1, 16 do
@@ -1571,7 +1702,7 @@ local function plotsWith(item) -- how many plots of our field use this seed
   for w in st.crops:gmatch("%S+") do if (CROPS[w] and CROPS[w][1] or w) == item then n = n + 1 end end
   return n
 end
-local function count(name) local n = 0; for s = 1, 16 do local i = turtle.getItemDetail(s); if i and i.name == name then n = n + i.count end end return n end
+local function count(name) name = name:match("^[^{]+"); local n = 0; for s = 1, 16 do local i = turtle.getItemDetail(s); if i and i.name == name then n = n + i.count end end return n end
 local UNITS = { ["minecraft:lava_bucket"] = 1000, ["minecraft:coal_block"] = 800, ["minecraft:blaze_rod"] = 120, ["minecraft:coal"] = 80, ["minecraft:charcoal"] = 80 }
 local function contents(side) -- how full a chest is (0 to 1), how much fuel is in it, and how many of each item
   local list, used, units, items = peripheral.call(side, "list"), 0, 0, {}
@@ -1581,6 +1712,298 @@ local function contents(side) -- how full a chest is (0 to 1), how much fuel is 
   end
   return used / math.max(1, peripheral.call(side, "size") or 1), units, items
 end
+-- The storage network: an RS Bridge (or ME Bridge) of Advanced Peripherals that touches the turtle on its dock.
+local BENCH, PICKAXE = "minecraft:crafting_table", "minecraft:diamond_pickaxe"
+local RAW = 32 -- crafting never takes the last 32 of your own materials
+local function spare(name) -- (4 for the very rare ones, and everything of Mystical Agriculture is for us)
+  if name:find("^mystical") then return 0 end
+  return (name:find("nether_star") or name:find("nitro") or name:find("allthemodium") or name:find("vibranium") or name:find("unobtainium")) and 4 or RAW
+end
+local SIDES = { "@up", "@down", "@north", "@south", "@east", "@west" }
+local GRID = { 1, 2, 3, 5, 6, 7, 9, 10, 11 }
+local store = { short = {} } -- short: what we could not get, for the screen
+local function lacks(what) if not store.quiet then store.short[what] = true end end
+local function over() return st.order == "home" or pending end
+function store.find()
+  if st.a ~= 0 or st.b ~= 0 or st.y ~= 0 then return nil end
+  return peripheral.find("rs_bridge") or peripheral.find("me_bridge")
+end
+function store.ask(what, ...) -- nil when the network is off, or a reason comes back
+  local b = store.find()
+  if not b then return nil, "no bridge" end
+  local r = { pcall(b[what], ...) }
+  if not r[1] then
+    if r[2] == "Terminated" then error(r[2], 0) end
+    return nil, tostring(r[2])
+  end
+  return r[2], r[3]
+end
+local function plain(name, t) -- turtles only accept tools without enchantments
+  t.name, t.components = name:match("^([^{]+)(.*)$")
+  if t.components == "" then t.components = nil end -- soul jars are told apart by what is in them
+  if name:find("^minecraft:diamond_") then t.nbtHash = "" end
+  return t
+end
+function store.stock(spec) -- a name or a #tag: the item we have most of, and how many
+  local list, why = store.ask("getItems", plain(spec, {}))
+  local sums, best = {}, nil
+  for _, i in pairs(type(list) == "table" and list or {}) do
+    sums[i.name] = (sums[i.name] or 0) + (i.count or 0)
+    if not best or sums[i.name] > sums[best] then best = i.name end
+  end
+  return best and spec:find("{", 1, true) and spec or best, best and sums[best] or 0, not list and why
+end
+function store.take(name, n, slot) -- an exact item; returns how many came
+  local had = count(name)
+  local function pull(side, k) return tonumber(store.ask("exportItem", side, plain(name, { count = k, toSlot = slot })) or 0) or 0 end
+  if not store.mouth then -- first time: which way is the turtle, seen from the bridge?
+    for _, side in ipairs(SIDES) do
+      if pull(side, 1) > 0 then
+        if count(name) > had then store.mouth = side; n = n - 1; break end
+        store.ask("importItem", side, plain(name, { count = 1 })) -- it went into another chest: back with it
+      end
+    end
+  end
+  if store.mouth and n > 0 then pull(store.mouth, n) end
+  return count(name) - had
+end
+function store.give(keep) -- everything on board into the network; false when it does not all fit
+  local clean = true
+  each(function(n, s)
+    if keep and keep(n) then return end
+    for _, side in ipairs(store.mouth and {} or SIDES) do
+      local had, got = turtle.getItemCount(s), store.ask("importItem", side, { name = n, count = 1, fromSlot = s })
+      if (tonumber(got) or 0) > 0 then
+        if turtle.getItemCount(s) < had then store.mouth = side; break end
+        store.ask("exportItem", side, { name = n, count = 1 }) -- that was another chest: back with it
+      end
+    end
+    if not store.mouth then clean = false; return end
+    if turtle.getItemCount(s) == 0 then return end
+    store.ask("importItem", store.mouth, { name = n, count = turtle.getItemCount(s), fromSlot = s })
+    if turtle.getItemCount(s) > 0 then clean = false end
+  end)
+  return clean
+end
+local function nice(spec) return spec:find("{", 1, true) and "full soul jars of " .. spec:match('type:".-:([%w_]+)') or (spec:gsub("^.*[|>]", ""):gsub("^.*[:/]", ""):gsub("_", " ")) end
+function store.unbench() -- pickaxe back in hand
+  while held == "crafting_table" and not pending do
+    if (count(PICKAXE) > 0 or store.take(PICKAXE, 1) > 0) and tool("pickaxe") then break end
+    say("! I need a plain diamond pickaxe back from the storage"); sleep(5)
+  end
+end
+function store.bench() -- crafting table in hand and nothing on board: only then can a turtle craft
+  if held ~= "crafting_table" then
+    if not store.mouth then store.give() end
+    if count(BENCH) == 0 and (store.have(BENCH, 1, 0) == nil or store.take(BENCH, 1) == 0) then lacks("crafting table"); return false end
+    tool("pickaxe") -- the hoe must not stay behind
+    for s = 1, 16 do
+      local i = turtle.getItemDetail(s)
+      if i and i.name == BENCH then turtle.select(s); break end
+    end
+    if not turtle[peripheral.hasType("right", "modem") and "equipLeft" or "equipRight"]() then return false end
+    held = "crafting_table"
+    sleep(0.2)
+    if not store.find() then -- the table is between us and the bridge
+      tool("pickaxe"); sleep(0.2)
+      lacks("an RS Bridge UNDER me, to craft")
+      return false
+    end
+  end
+  if store.give() then return true end
+  lacks("room in the storage")
+  return false
+end
+function store.order(name, n) -- let the network craft it, if it knows how; returns the item and how many it made
+  local list = store.ask("getCraftableItems", plain(name, {}))
+  local item = type(list) == "table" and list[1] and list[1].name
+  if not item then return nil, 0 end
+  for _, lot in ipairs({ n, math.ceil(n / 8) }) do -- not enough for all of it? Then a few
+    local _, had = store.stock(item)
+    local job = not store.ask("isCrafting", { name = item }) and store.ask("craftItem", { name = item, count = lot })
+    say("Ordering " .. nice(item))
+    local now, bad = had, false
+    for _ = 1, 90 do
+      if over() or bad or now >= had + lot then break end
+      sleep(1)
+      now = select(2, store.stock(item))
+      if type(job) == "table" and job.hasErrorOccurred then
+        local ok, failed = pcall(job.hasErrorOccurred)
+        bad = ok and failed
+      end
+    end
+    if now > had then return item, math.min(n, now - had) end
+    if not bad then break end
+  end
+  return item, 0
+end
+-- Make sure that the storage holds n of something, ordering or crafting what is missing.
+-- Returns the exact item and how many there are (at most n). deep: how many recipes we are into.
+function store.have(spec, n, deep)
+  local best, most, last = nil, 0, nil
+  for word in spec:gmatch("[^|>]+") do
+    local item, got, why = store.stock(word)
+    if deep > 0 and item then got = got - spare(item) end
+    if got > most then best, most = item, got end
+    if why ~= "ITEM_NOT_FOUND" then last = word; if spec:find(">", 1, true) then break end end
+  end
+  if most >= n then return best, n end
+  if not last or deep > 8 or over() then return best, most end
+  local item, got = store.order(last, n - most)
+  if got > 0 then best, most = item, best == item and most + got or got end -- what was made for us is ours: no reserve
+  if most >= n then return best, n end
+  if RECIPES[last] and not over() then
+    local made = store.craft(last, n - most, deep)
+    if made > 0 then return last, math.min(n, best == last and most + made or made) end
+  elseif most == 0 and not (magic(last) and magic(last).mat) then lacks(nice(last)) end
+  return best, most
+end
+function store.craft(name, n, deep)
+  local r = RECIPES[name]
+  local times, need, order, real = math.ceil(n / r.makes), {}, {}, {}
+  for key in r.grid:gmatch("%a") do
+    if not need[key] then order[#order + 1] = key end
+    need[key] = (need[key] or 0) + 1
+  end
+  -- what we have to make first, because making it may eat into the rest
+  local function rank(key) return RECIPES[r.parts[key]:match("[^|]+$")] and 0 or 1 end
+  table.sort(order, function(p, q) if rank(p) ~= rank(q) then return rank(p) < rank(q) end return p < q end)
+  local function tool(key) return r.parts[key]:find("crystal$") ~= nil end -- used, not used up
+  local first = {}
+  for _, key in ipairs(order) do if rank(key) == 1 then first[#first + 1] = key end end
+  for k, key in ipairs(first) do table.insert(order, k, key) end -- nothing is made in vain: look at the rest before too
+  for _, key in ipairs(order) do
+    local item, got = store.have(r.parts[key], tool(key) and 1 or need[key] * times, deep + 1)
+    real[key] = item
+    times = math.min(times, tool(key) and got * times or math.floor(got / need[key]))
+    if times < 1 then
+      if not RECIPES[r.parts[key]:match("[^|]+$")] then lacks(nice(r.parts[key])) end
+      return 0
+    end
+  end
+  if over() or not store.bench() then return 0 end
+  say("Crafting " .. nice(name))
+  local made = 0
+  while times > 0 do
+    local lot = math.min(times, 64)
+    for at = 1, 9 do
+      local key = r.grid:sub(at, at)
+      if key ~= "." then
+        local got = store.take(real[key], tool(key) and 1 or lot, GRID[at])
+        lot = math.min(lot, tool(key) and got * lot or got)
+      end
+    end
+    local before = count(name)
+    if lot > 0 then
+      turtle.select(1)
+      local table_ = peripheral.find("workbench")
+      if table_ then table_.craft(lot) end
+    end
+    local new = count(name) - before
+    if not store.give() then break end
+    if new < 1 then break end
+    made, times = made + new, times - lot
+  end
+  return made
+end
+function store.collect(side) -- the storage chest behind the dock is emptied into the network
+  if store.find() and peripheral.hasType(side, "inventory") then store.ask("importItem", side, {}) end
+end
+function store.refuel(side) -- fill the fuel chest up, or take some on board
+  if not store.find() then return end
+  local chest = peripheral.hasType(side, "inventory")
+  if chest and select(2, contents(side)) >= 2500 or not chest and fuel() >= 4000 then return end
+  for _, name in ipairs({ "minecraft:charcoal", "minecraft:coal", "minecraft:coal_block", "minecraft:lava_bucket" }) do
+    local item, got = store.stock(name)
+    local n = name:find("lava") and math.min(got, 4) or math.min(got - RAW, name:find("block") and 8 or 64)
+    if item and n > 0 then
+      if chest then store.ask("exportItem", side, { name = item, count = n }) else store.take(item, n) end
+      return
+    end
+  end
+end
+function store.wants() -- what this job likes to have on board
+  local list = {}
+  local function want(name, n) if n > 0 then list[#list + 1] = { name, n } end end
+  if st.job == "ranch" then
+    want("minecraft:" .. FOOD[st.crop], 128)
+    if st.crop == "sheep" then want("minecraft:shears", 1) end
+  elseif st.job == "tree" then
+    local any = false
+    each(function(n) any = any or goodSapling(n) end)
+    if not any then want("minecraft:oak_sapling", 8) end
+  elseif st.job == "mine" then
+    if not st.dry and turtle.getFuelLimit() ~= "unlimited" and count("minecraft:lava_bucket") == 0 then want("minecraft:bucket", 1) end
+  elseif st.job == "farm" then
+    want("minecraft:diamond_hoe", 1)
+    if not st.pond then
+      local full = count("minecraft:water_bucket")
+      want("minecraft:water_bucket", 2)
+      if full < 2 then want("minecraft:bucket", 1) end
+    else want("minecraft:bucket", 1) end
+    want("minecraft:dirt", 16)
+    want("minecraft:torch", math.min(64, st.dark or 4 * st.size))
+    local rich = store.magic() and select(2, store.stock(ESSENCE[1])) >= 1000 -- better soil comes after seeds and accelerators
+    local lack, need, done, spells = st.lack, st.need, {}, false
+    for w in st.crops:gmatch("%S+") do
+      local seed = CROPS[w] and CROPS[w][1] or w
+      local m = magic(seed)
+      if not done[seed] then
+        done[seed] = true
+        want(seed, math.min(64, lack and lack[seed] or not lack and 64 or 0))
+        if m then
+          list.later = list.later or {}
+          if cruxOf(m) then table.insert(list.later, { cruxOf(m), math.min(64, count(seed) + select(2, store.stock(seed))) }) end
+          if not need then
+            table.insert(list.later, { ACCEL, 64 })
+            if farmlandOf(m) and rich then table.insert(list.later, { ESSENCE[farmlandOf(m)], 64 }) end
+          end
+        end
+        if m and (not lack or (lack[seed] or 0) > 0) then spells = spells or m.mat ~= nil; if not done[INFERIUM] then done[INFERIUM] = true; want(INFERIUM, 16) end end
+      end
+    end
+    for _, w in ipairs(list.later or {}) do want(w[1], w[2]) end
+    -- One growth accelerator under every plant comes first; more go under it when there are diamonds and shards to spare
+    st.deep = store.magic() and select(2, store.stock("minecraft:diamond")) >= 128 and select(2, store.stock(MA .. "prosperity_shard")) >= 256 or nil
+    if st.deep and st.more and st.more > 0 then need[ACCEL] = st.more end
+    if need then want(ACCEL, math.min(64, need[ACCEL] or 0)) end
+    for name, n in pairs(need or {}) do if name ~= ACCEL and (rich or not name:find("_essence$")) then want(name, math.min(64, n)) end end
+    if store.magic() then for _, f in ipairs(FERTILIZERS) do want(f, 64); list[#list].soft = true end end
+    if spells and not st.altar then want(ALTAR, 1); want(PEDESTAL, 8) end
+  end
+  return list
+end
+function store.magic() return st.job == "farm" and st.crops:find("mystical", 1, true) ~= nil end
+function store.kit(n) -- magic things that stay on board
+  if not store.magic() then return false end
+  for _, f in ipairs(FERTILIZERS) do if n == f then return true end end
+  return n == ACCEL or n == ALTAR or n == PEDESTAL or n == INFERIUM or n:find("_crux$") ~= nil or n == "kubejs:magical_soil" or st.need ~= nil and st.need[n] ~= nil
+end
+function store.restock() -- at the dock, after unloading: first make what is missing, then load it all at once
+  if not store.find() then return end
+  store.short = {}
+  local list = store.wants()
+  for _, w in ipairs(list) do
+    local n = w[2] - count(w[1])
+    store.quiet = w.soft -- nice to have, not worth a message
+    if n > 0 and not over() then store.have(w[1], n, 0) end
+  end
+  store.quiet = nil
+  store.unbench()
+  for _, w in ipairs(list) do
+    local free, n = 0, w[2] - count(w[1])
+    for s = 1, 16 do if turtle.getItemCount(s) == 0 then free = free + 1 end end
+    if n > 0 and free > 5 then store.take(w[1], n) end -- the rest is room for the harvest
+  end
+  turtle.select(1)
+end
+function store.why() -- short of what?
+  local list = {}
+  for n in pairs(store.short) do list[#list + 1] = n end
+  table.sort(list)
+  return list[1] and "short of " .. table.concat(list, ", ") or nil
+end
+
 local function measure() -- for the wall: only possible while we stand on the dock
   if st.a ~= 0 or st.b ~= 0 or st.y ~= 0 or st.h ~= 0 or st.op then return end
   if peripheral.hasType("back", "inventory") then st.box = contents("back") end
@@ -1672,7 +2095,9 @@ local function emptyBucket()
 end
 local function canHunt() return st.job == "mine" and st.y0 and not st.all and not st.dry and turtle.getFuelLimit() ~= "unlimited" end
 local function service() -- at the dock: unload and refuel
-if st.job == "tank" then loadTank(); return measure() end
+  if store.find() then store.unbench(); store.refuel(st.job == "tank" and "back" or "top") end
+  if st.job == "tank" then loadTank(); return measure() end
+  store.collect("back")
   local far = reach()
   local MIN = 1000 + 2 * far -- enough for a round trip to the far end plus one deep shaft
   if canHunt() then
@@ -1700,6 +2125,7 @@ if st.job == "tank" then loadTank(); return measure() end
   local stacks, extra, stored = {}, {}, select(3, contents("front"))
   local function supply(n) -- what a farm or ranch turtle needs to keep on board
     stacks[n] = (stacks[n] or 0) + 1
+    if store.kit(n) then return stacks[n] <= 1 end
     if st.job == "ranch" then return n == "minecraft:shears" or n == "minecraft:" .. FOOD[st.crop] and stacks[n] <= 4 end
     local plots = plotsWith(n)
     if plots > 0 then return stacks[n] <= (st.full and 1 or math.min(4, plots + 1)) end
@@ -1709,7 +2135,7 @@ if st.job == "tank" then loadTank(); return measure() end
   each(function(n)
     if not kept and (st.job == "tree" and goodSapling(n) or st.job == "mine" and JUNK[n]) then kept = true; return end
     if (st.job == "farm" or st.job == "ranch") and supply(n) then return end
-    if st.job == "farm" and not st.seeds and n:find("^minecraft:.*_seeds$") and (stored[n] or 0) >= 128 then
+    if st.job == "farm" and st.seeds == false and n:find("^minecraft:.*_seeds$") and (stored[n] or 0) >= 128 then
       extra[#extra + 1] = turtle.getSelectedSlot(); return -- two stacks in the chest are plenty
     end
     if st.job == "mine" and not keptBuckets and n == "minecraft:bucket" then keptBuckets = true; return end -- to scoop lava with
@@ -1717,7 +2143,7 @@ if st.job == "tank" then loadTank(); return measure() end
     if st.job == "tree" and not keptBlocks and roofBlock(n) then keptBlocks = true; return end
     if st.job == "tree" and not keptLogs and fuel() < 1500 and n:find("_log$") then keptLogs = true; return end -- spare fuel, only when it runs low
     local had = turtle.getItemCount()
-    while turtle.getItemCount() > 0 and not pending and not turtle.drop() do say("! Storage chest is full"); sleep(5) end
+    while turtle.getItemCount() > 0 and not pending and not turtle.drop() do store.collect("front"); say("! Storage chest is full"); sleep(5) end
     if n:find("_log$") or st.job == "farm" or st.job == "ranch" or (st.job == "mine" and not JUNK[n] and not n:find("^computercraft:") and not n:find("^advancedperipherals:")) then
       local short = n:gsub("^.*:", ""):gsub("_", " ")
       st.got[short] = (st.got[short] or 0) + had - turtle.getItemCount(); save()
@@ -1735,7 +2161,9 @@ if st.job == "tank" then loadTank(); return measure() end
     if hasTop() then pull(turtle.suckUp, turtle.dropUp) end
     face(2); pull(turtle.suck, turtle.drop); face(0)
   end
+  if store.find() then store.collect("back"); store.restock() end
   while fuel() < MIN and not pending do
+    store.refuel("top")
     if hasTop() then turtle.suckUp() end
     burn(GOAL, st.job == "tree")
     if fuel() < MIN then burnAny(GOAL) end
@@ -2086,10 +2514,17 @@ end
 
 local farmGrowth = {} -- per plot: ages added up, and plants seen this round
 local farmRows, farmNext = {}, 1 -- result per row of the field, and the row to go on with after a trip home
+local refusedSeeds = {} -- what the altar would not make, until the next restart
 function JOBS.farm() -- 9x9 plots in a line or a square; every round checks every block, so it builds, repairs and harvests alike
   local crops = words(st.crops)
   local seed, ripe, fruit -- of the plot we are over
   local missing, planted, total = {}, 0, 0
+  local spell -- the mystical crop of this plot, nil for ordinary ones
+  local lack, need, dark = {}, {}, 0 -- seeds, magic blocks and essences, and torches that we could have used
+  local soil_ = {} -- what we did to the ground: "ahead,right" = what is under it, and the level of the farmland
+  if fs.exists("hive.soil") then
+    local f = fs.open("hive.soil", "r"); soil_ = textutils.unserialize(f.readAll()) or {}; f.close()
+  end
   local function find(name) for s = 1, 16 do local i = turtle.getItemDetail(s); if i and i.name == name then turtle.select(s); return true end end end
   local function use(name, label) -- put an item down below us
     if not find(name) then missing[label] = true; return false end
@@ -2105,13 +2540,70 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     if ok and b.name ~= "minecraft:water" then clear() end
     use("minecraft:dirt", "dirt")
   end
+  local more = 0 -- growth accelerators that could still go in
+  local LAYERS = 3 -- under each plant; each one gives a growth tick every 10 seconds, and beyond three we cannot harvest fast enough
+  local function under() -- what enrich() did here: the crux or "-", how many accelerators below it, and the level of the farmland
+    local crux, n, level = (soil_[st.a .. "," .. st.b] or "- 0 0"):match("(%S+) (%d) (%d)")
+    return crux, tonumber(n), tonumber(level)
+  end
+  local function ready() -- there is a seed, and what it cannot grow without
+    if not find(seed) then return false end
+    local crux = spell and cruxOf(spell)
+    if not crux or under() == crux then return true end
+    if find(crux) then return true end
+    need[crux] = (need[crux] or 0) + 1
+    return false
+  end
+  local function enrich() -- nothing grows below us now: the moment to improve the ground
+    local was, n, top = under()
+    local crux, level, goal = ready() and cruxOf(spell), farmlandOf(spell), st.deep and LAYERS or 1
+    local old, had = top, n
+    if crux and was ~= crux or n < goal and find(ACCEL) then
+      crux = crux or was ~= "-" and was or nil -- do not lose one that is there
+      local layers = math.min(math.max(goal, n), n + count(ACCEL))
+      local deep = layers + ((crux or cruxOf(spell)) and 1 or 0) -- leaves room for a crux
+      must("down")
+      for _ = 1, deep do must("down") end -- takes out what is there
+      n, was = 0, "-"
+      for k = deep, 1, -1 do
+        local name = k == 1 and deep > layers and (crux or "minecraft:dirt") or ACCEL
+        local ok, b = turtle.inspectDown()
+        if not (ok and b.name == name) then clear(); if find(name) then turtle.placeDown() end; ok, b = turtle.inspectDown() end
+        if ok and b.name == ACCEL then n = n + 1 elseif ok and b.name == crux then was = crux end
+        must("up")
+      end
+      use("minecraft:dirt", "dirt"); must("up")
+      top = 0
+    end
+    if n < 1 then need[ACCEL] = (need[ACCEL] or 0) + 1 end
+    more = more + math.max(0, LAYERS - n)
+    if level and top ~= level then
+      local essence = ESSENCE[level]
+      if not find(essence) then need[essence] = (need[essence] or 0) + 1
+      elseif tool("hoe") then
+        turtle.digDown() -- tills the earth two below, if it is not farmland yet
+        if find(essence) and turtle.placeDown() then top = level end
+      end
+    end
+    if crux and was == crux or top ~= old or n ~= had then
+      soil_[st.a .. "," .. st.b] = was .. " " .. n .. " " .. top
+      local f = fs.open("hive.soil", "w"); f.write(textutils.serialize(soil_)); f.close()
+    end
+  end
   local function plant()
     total = total + 1
-    if not find(seed) then missing[(seed:gsub("^.*:", ""):gsub("_", " "))] = true; return end
-    if turtle.placeDown() then planted = planted + 1; return end
+    if spell then enrich() end
+    local seed, target = seed, seed
+    if not ready() then
+      lack[seed] = (lack[seed] or 0) + 1
+      if not (spell and store.mouth) then missing[(seed:gsub("^.*:", ""):gsub("_", " "))] = true end
+      if not spell or not find(INFERIUM) then return end
+      seed = INFERIUM -- better than bare ground, until there are enough seeds
+    end
+    if turtle.placeDown() then planted = planted + (seed == target and 1 or 0); return end
     for try = 1, 2 do
       if tool("hoe") then turtle.digDown() else missing["diamond hoe"] = true; return end -- tills the earth two below
-      if find(seed) and turtle.placeDown() then planted = planted + 1; return end
+      if find(seed) and turtle.placeDown() then planted = planted + (seed == target and 1 or 0); return end
       if try == 1 then must("down"); soil(); must("up") end
     end
   end
@@ -2161,13 +2653,14 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
   local function tend(x, y, p) -- x, y from 0 to 8 inside plot p
     local info = CROPS[crops[p + 1]] or { crops[p + 1], 7 }
     seed, ripe, fruit = info[1], info[2], info[3]
+    spell = magic(seed)
     if y == 4 and (x == 4 or p == 0 and (x == 3 or x == 5) and (st.ends and st.ends[x] or st.pond or find("minecraft:water_bucket"))) then return well(p, x) end -- looked at every round, in case somebody took the water
     local ok, b = turtle.inspectDown()
     if (x == 2 or x == 6) and (y == 2 or y == 6) then -- four torches light every block enough to grow at night
       if ok and b.name:find("torch") then return end
       clear()
       if find("minecraft:torch") and not turtle.placeDown() then must("down"); soil(); must("up"); use("minecraft:torch", "torches") end
-      if not find("minecraft:torch") then ok, b = turtle.inspectDown(); if not ok then missing["torches"] = true end end
+      if not find("minecraft:torch") then ok, b = turtle.inspectDown(); if not ok then missing["torches"] = true; dark = dark + 1 end end
       return
     end
     if fruit and y % 3 ~= 1 then -- free row next to the stems, where the fruit appears
@@ -2179,8 +2672,14 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     g[2] = g[2] + 1
     local foreign = false -- another crop, from before this plot was changed
     for k, v in pairs(CROPS) do if ok and k ~= crops[p + 1] and b.name:find(v[4] .. "$") then foreign = true end end
-    if foreign and not find(seed) then -- let it stand until there are seeds for the new one
-      missing[(seed:gsub("^.*:", ""):gsub("_", " "))] = true; total, planted = total + 1, planted + 1
+    local other = ok and magic(b.name)
+    if other and b.name ~= seed:gsub("_seeds$", "_crop") then foreign = true end
+    if other and other.tier <= 5 and (b.state and b.state.age or 7) < 7 and not (foreign and ready()) and (find(FERTILIZERS[1]) or find(FERTILIZERS[2])) then
+      turtle.placeDown(); ok, b = turtle.inspectDown()
+    end
+    if foreign and not ready() and not (other and b.state and b.state.age == 7) then -- let it stand until there are seeds for the new one
+      lack[seed] = (lack[seed] or 0) + 1; total = total + 1
+      if not (spell and store.mouth) then missing[(seed:gsub("^.*:", ""):gsub("_", " "))] = true; planted = planted + 1 end
       return
     end
     if ok and not foreign then
@@ -2192,6 +2691,87 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     end
     if ok then clear() end
     plant()
+  end
+
+  -- The infusion altar stands behind plot 1, its eight pedestals around it. A seed takes one base on the altar, four of its
+  -- material and four essences on the pedestals, and a redstone pulse, which we give it from above.
+  local RING = { { -3, 0 }, { -2, 2 }, { 0, 3 }, { 2, 2 }, { 3, 0 }, { 2, -2 }, { 0, -3 }, { -2, -2 } }
+  local function infuse(id, n, essence, mat) -- everything is on board; returns how many seeds we made
+    local ca, cb, base, made = 9 * rows + 6, 4, MA .. (magic(id).mob and "soulium_seed_base" or "prosperity_seed_base"), 0
+    mat = mat:match("^[^{]+")
+    local function over(spot) goA(ca + spot[1]); goB(cb + spot[2]) end
+    local function stand(name) -- the altar or a pedestal below us, built if need be
+      local ok, b = turtle.inspectDown()
+      if ok and b.name == name then return true end
+      clear()
+      if find(name) and turtle.placeDown() then return true end
+      missing["a free spot for the altar, behind plot 1"] = true
+      st.altar = nil; save()
+      return false
+    end
+    local function put(name) -- take out what an earlier, broken off round left there
+      if find(name) and turtle.dropDown(1) then return true end
+      turtle.suckDown(); turtle.suckDown()
+      return find(name) and turtle.dropDown(1)
+    end
+    goA(1); goY(1)
+    while made < n do
+      check(200)
+      say(("Infusing %s %d/%d"):format(magic(id).name:gsub("_", " "), made + 1, n))
+      for i, spot in ipairs(RING) do
+        over(spot)
+        if not stand(PEDESTAL) or not put(i % 2 == 1 and mat or essence) then return made end
+      end
+      over({ 0, 0 })
+      if not stand(ALTAR) or not put(base) then return made end
+      if not st.altar then st.altar = true; save() end
+      local had = count(id)
+      redstone.setOutput("bottom", true); sleep(1); redstone.setOutput("bottom", false)
+      for _ = 1, 20 do
+        local list = peripheral.call("bottom", "list")
+        if type(list) ~= "table" or list[2] or not list[1] then break end
+        sleep(1)
+      end
+      turtle.suckDown()
+      if count(id) == had then -- the altar did not want this: collect everything again
+        turtle.suckDown()
+        for _, spot in ipairs(RING) do over(spot); turtle.suckDown() end
+        refusedSeeds[id] = true
+        return made
+      end
+      made = made + 1
+    end
+    return made
+  end
+  local function study() -- at the dock: make seeds for the empty spots, cheapest crops first
+    local list, total = {}, 0
+    for id in pairs(lack) do local m = magic(id); if m and m.mat and not refusedSeeds[id] then list[#list + 1] = id end end
+    table.sort(list, function(p, q) if magic(p).tier ~= magic(q).tier then return magic(p).tier < magic(q).tier end return p < q end)
+    for _, id in ipairs(list) do
+      if not store.find() or st.order == "home" or pending then break end
+      local m, n = magic(id), math.min(lack[id], magic(id).mob and 2 or cruxOf(magic(id)) and 1 or 8) -- soul jars do not stack
+      local stones = st.altar and 0 or 8
+      if stones > 0 then
+        for name, k in pairs({ [ALTAR] = 1, [PEDESTAL] = 8 }) do
+          k = k - count(name)
+          if k > 0 and select(2, store.have(name, k, 0)) < k then n = 0 end
+        end
+      end
+      local essence, base, mat, got = ESSENCE[m.tier], MA .. (m.mob and "soulium_seed_base" or "prosperity_seed_base"), nil, 0
+      if n > 0 and cruxOf(m) and count(cruxOf(m)) == 0 then _, n = store.have(cruxOf(m), 1, 1) end -- useless without
+      if n > 0 then mat, got = store.have(m.mat, 4 * n, 1); n = math.min(n, math.floor(got / 4)); if n < 1 then lacks("4 " .. nice(m.mat)) end end
+      if n > 0 then _, got = store.have(essence, 4 * n, 1); n = math.min(n, math.floor(got / 4)) end
+      if n > 0 then _, got = store.have(base, n, 1); n = math.min(n, got) end
+      store.unbench()
+      if n > 0 then
+        store.give()
+        if stones > 0 then store.take(ALTAR, 1); store.take(PEDESTAL, 8) end
+        n = math.min(n, store.take(base, n), math.floor(store.take(essence, 4 * n) / 4), math.floor(store.take(mat, 4 * n) / 4))
+        if n > 0 then total = total + infuse(id, n, essence, mat) end
+        goHome(); service()
+      end
+    end
+    return total
   end
 
   st.wet, st.ends = st.wet or {}, st.ends or {}
@@ -2251,19 +2831,24 @@ function JOBS.farm() -- 9x9 plots in a line or a square; every round checks ever
     planted, total = planted + row[1], total + row[2]
   end
   st.full = planted == total
-  st.short = next(missing) ~= nil
+  st.short = next(missing) ~= nil or next(need) ~= nil
+  st.lack, st.need, st.more, st.dark = lack, need, more, dark; save()
   goHome(); service()
-  local need = {}
+  local made = next(lack) and study() or 0
+  need = {}
   for n in pairs(missing) do need[#need + 1] = n end
   table.sort(need)
-  if need[1] then say("! Farm needs " .. table.concat(need, ", ")); sleep(4) end
+  if need[1] then say("! Farm needs " .. table.concat(need, ", ") .. (store.why() and " (storage " .. store.why() .. ")" or "")); sleep(4)
+  elseif store.why() then say("Storage " .. store.why()); sleep(4) end
+  if next(refusedSeeds) then say("! The altar refused " .. nice(next(refusedSeeds))); sleep(4) end
   local mixed = false
   for _, c in ipairs(crops) do if c ~= crops[1] then mixed = true end end
   local title = mixed and "Crops" or crops[1]:gsub("^.*:", ""):gsub("_seeds$", "")
   say(("%s %d/%d"):format(title, planted, total))
   st.fresh = nil
+  if made > 0 then return end -- plant them now
   local had = count("minecraft:water_bucket")
-  for _ = 1, need[1] and 120 or st.full and 900 or 300 do 
+  for _ = 1, store.magic() and 60 or need[1] and 120 or st.full and 900 or 300 do 
     if st.order == "home" or pending or st.fresh or not st.pond and count("minecraft:water_bucket") > had then break end -- new water: use it now
     sleep(1)
   end
@@ -2540,7 +3125,7 @@ local function radio()
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
         job = st.job, box = st.box, need = hungry() or nil, home = st.home,
-        crops = st.crops, grow = st.grow, pond = st.job == "farm" and (st.pond and "endless" or st.leak or count("minecraft:water_bucket") .. " of 2 buckets") or nil, cols = st.plots and st.plots[2], seeds = st.job == "farm" and (st.seeds or false) or nil,
+        crops = st.crops, grow = st.grow, pond = st.job == "farm" and (st.pond and "endless" or st.leak or count("minecraft:water_bucket") .. " of 2 buckets") or nil, cols = st.plots and st.plots[2], seeds = st.job == "farm" and st.seeds ~= false or nil,
         wood = st.job == "tree" and st.wood or nil, boss = st.base, refused = refused }, PROTO)
       local stop = os.clock() + 2
       while os.clock() < stop do
@@ -2570,6 +3155,7 @@ local function work()
     end
   else
     while not atDock() do say("! Place a chest behind me"); sleep(3) end
+    if fs.exists("hive.soil") then fs.delete("hive.soil") end -- another field
     local ok, why = guard(findHome)
     if not ok then print(why) end
     print(st.home and "GPS found: I can resume after a restart" or "No GPS: leave me docked before you quit")
