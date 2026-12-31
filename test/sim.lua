@@ -136,7 +136,7 @@ local function placer(d) return function()
   elseif n == "minecraft:bucket" then
     if v and v.lava then
       if v.lava < 1000 then return false end
-      v.lava = v.lava - 1000; used(); give("minecraft:lava_bucket", 1); return true
+      v.lava = v.lava - 1000; used(); give(v.fluid .. "_bucket", 1); return true
     end
     if not isSource(v) then return false end
     set(a, b, y, nil); used(); give("minecraft:water_bucket", 1); return true
@@ -286,8 +286,10 @@ function bridge.exportFluid(side, f)
   pause(0.05)
   local v = side == "top" and get(at("up"))
   if not (v and v.lava) then return nil, "INVENTORY_NOT_FOUND" end
-  local n = math.min(f.amount, S.fluid or 0, 14000 - v.lava)
-  S.fluid, v.lava = (S.fluid or 0) - n, v.lava + n
+  if v.lava > 0 and v.fluid ~= f.name then return 0 end
+  local from = f.name == "minecraft:water" and "waters" or "fluid"
+  local n = math.min(f.amount, S[from] or 0, 14000 - v.lava)
+  S[from], v.lava, v.fluid = (S[from] or 0) - n, v.lava + n, f.name
   return n
 end
 function bridge.importItem(side, f)
