@@ -353,6 +353,20 @@ if was:
     w.mail=lua.table_from([lua.table_from({'code':code})]); assert go(w,['resume'],3000)=='reboot' and w.files['hive.lua']==code and at(w)==(0,0,0,0)
     w.code=code; w.mail=lua.eval('{}'); tunnel=lua.execute('return '+w.files['hive.state']).next; go(w,['resume'],300); st=lua.execute('return '+w.files['hive.state'])
     assert tunnel>1 and st.next>=tunnel and w.T.y<-15 and not w.scans,(tunnel,st.next)
+# switched from the control room, on its way down, in the middle of a scan or docked: comes home first, then works the other way
+def again(w,m): # the control room repeats itself after everything it hears, until the miner has changed over
+    t=[0]
+    def f(_):
+        if w.clock>t[0]: t[0]=w.clock+2; w.mail=lua.eval(m)
+        return False
+    return f
+for secs,order in ((300,'go'),(1500,'go'),(300,'home')):
+    w=seer(extra='gps=true'); w.mail=lua.eval('{}'); go(w,['mine','16','20','40','all'],20); w.mail=lua.eval('{{order="%s",ores="iron"}}'%order); go(w,['resume'],secs); assert w.last.scan is False and not w.scans
+    for want in (True,False):
+        assert go(w,['resume'],3000,again(w,'{{scan=%s}}'%str(want).lower()))=='reboot' and at(w)==(0,0,0,0) and w.files['hive.setup'],w.last.state
+        n=w.scans; assert go(w,['setup'],500,again(w,'{{scan=%s}}'%str(want).lower()))=='time' and w.last.scan is want and not w.last.edit and w.last.boss==1 and w.last.ores=='iron' and w.last.order==order,w.last.state
+        assert (w.scans!=n)==(want and order=='go') and (w.T.y<-15)==(order=='go'),(want,order,w.T.y)
+w=field(1,1,(8,253,8),0)[0]; assert go(w,['scout','1','8','253','8'],60,again(w,'{{scan=true}}'))=='time' and w.last.scan is None, 'a scout is no miner'
 print('miner with a scanner ok')
 
 # lost, then put back on the dock; and an update on the first screen
@@ -481,10 +495,10 @@ go(w,['resume'],300)
 assert w.last.pond=='endless', 'sees water that reaches the storage later'
 
 # scrolling the turtle list: 14 turtles, 4 fit
-def crowd(events=[],wall=None,secs=3,n=14,stuck=(),files='{}',farmer=False):
+def crowd(events=[],wall=None,secs=3,n=14,stuck=(),files='{}',farmer=False,scan='false'):
     w=blank(); w.wide=51; w.files=lua.eval(files); w.files['hive.lua']='x'
     if wall: w.wall=lua.table_from(wall)
-    crew=['{"rednet_message",%d,{state=%s,name="Miner-%02d",job="mine",fuel=1500,version=1,order="go",boss=7,ores="iron",box=0.3},"hive"}'%(i,q('! Stuck' if i in stuck else 'Tunnel 3/9'),i) for i in range(1,n+1)]
+    crew=['{"rednet_message",%d,{state=%s,name="Miner-%02d",job="mine",fuel=1500,version=1,order="go",boss=7,ores="iron",scan=%s,box=0.3},"hive"}'%(i,q('! Stuck' if i in stuck else 'Tunnel 3/9'),i,scan) for i in range(1,n+1)]
     if farmer: crew.append('{"rednet_message",15,{state="Docked",name="Farm-15",job="farm",fuel=1500,version=1,order="go",boss=7,crops="%s",cols=4,grow={},box=0.3},"hive"}'%' '.join(['wheat']*16))
     w.events=lua.eval('{%s}'%','.join(crew+[x for e in [('timer',0)]+list(events) for x in (ev(e),ev(('timer',0)))])) # the timers redraw
     go(w,['base'],secs); return w
@@ -507,6 +521,21 @@ w=crowd(n=4); assert shown(w)==R(1,4) and '/4' not in full(w)[17]; w=crowd([W(1)
 # ORES with many miners: step through them; ALL again after the first one
 O=lambda *e: re.search('Choosing for: (.*?)  ',full(crowd([C(12,2)]+list(e)))[3])[1]
 assert O()=='ALL MINERS' and O(C(45,6))=='Miner-01' and O(C(45,6),C(45,6))=='Miner-02' and O(C(18,6))=='Miner-14' and O(C(45,6),C(18,6))=='ALL MINERS'
+# ORES > SCANNER: for one miner or for all; nothing is sent before somebody chooses, and a miner's own choice counts
+scans=lambda w:{m[1]:m[2].scan for m in w.sent.values() if m[1] and m[2].scan is not None} if w.sent else {}
+MINER='{"rednet_message",2,{state="Tunnel 3/9",name="Miner-02",job="mine",fuel=1500,version=1,order="go",ores="iron",scan=%s%s},"hive"}'
+def says(scan,more=''): return MINER%(scan,more)
+_ev=ev; ev=lambda e: e if isinstance(e,str) and e.startswith('{') else _ev(e)
+P=[C(12,2)]; TWO=P+[C(45,6),C(45,6)]
+w=crowd(P); shot2(w,'scanner'); assert 'SCANNER OFF' in full(w)[17] and not scans(w)
+w=crowd(P,scan='true'); assert 'SCANNER ON' in full(w)[17] and not scans(w), 'it leaves alone what was chosen on the miners'
+assert 'SCANNER' not in full(crowd(P,scan='nil'))[17]
+w=crowd(TWO+[C(45,18),says('false',',boss=7')]); shot2(w,'scanner of one'); assert scans(w)=={2:True} and 'SCANNER ON' in full(w)[17],(scans(w),full(w)[17])
+w=crowd(TWO+[C(45,18),says('false',',boss=7'),says('true',',boss=7'),C(45,18),says('true',',boss=7')]); assert scans(w)=={2:False} and 'SCANNER OFF' in full(w)[17]
+w=crowd(P+[C(45,18)]+[says('false',',boss=7')]); assert scans(w)=={2:True} and w.files['hive.ores'].count('scan')==14
+w=crowd(TWO+[C(45,18),says('false',',boss=7,edit={n=5,set={scan=false}}'),says('false',',boss=7')]); assert not scans(w), 'chosen on the miner afterwards'
+w=crowd(TWO+[C(45,18),says('true',',run="new"'),says('false',',run="newer"')]); assert not scans(w), 'its job typed in again'
+ev=_ev
 # STATS > TURTLES scrolls too
 S=[C(28,2),C(15,6)]; w=crowd(S); shot2(w,'stats'); assert shown(w)==R(1,11)
 assert shown(crowd(S+[W(1)]*9))==R(4,14)
@@ -518,8 +547,8 @@ assert shown(crowd([W(1)]*2,wall=(51,19),secs=12))==R(3,6) and shown(crowd([T(30
 assert shown(crowd([W(1)]*2,wall=(51,19),secs=74))==R(5,8)
 w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(5,14)
 
-# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 58
-for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6','bc748ad','e4b6628']:
+# the control room installs this version by itself, once: from 48 (49 never started in the game) 50 and 52 to 60
+for old in ['ac1a57d','fa8a092','57612b2','8dbddc6','3f9c7eb','e39f32e','e1ac0a6','bc748ad','e4b6628','c175367','d71ab51']:
     was=subprocess.run(['git','-C',H,'show',old+':hive.lua'],capture_output=True,text=True).stdout
     if not was: continue
     w=blank(); w.wide=51; w.code=was; w.web=code; w.files=lua.eval('{["hive.url"]="http://x",["hive.lua"]="x"}')
