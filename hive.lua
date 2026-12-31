@@ -5,7 +5,7 @@
 --                        went wrong. Arrow keys, Enter and Backspace; advanced turtles also take clicks. The lines below
 --                        do the same by typing
 --   hive farm crop [plots] farm turtle: wheat, carrot, potato, beetroot, melon, pumpkin or a full seed id
---                        plots of 9x9: 4 is a line of four straight ahead, 3x3 is a square (ahead x right)
+--                        plots of 9x9: 4 is a line of four straight ahead, 3x3 is a square (ahead x right), up to 10x10
 --                        wheat,carrot,melon gives every plot its own crop, in turn; the FARM page changes them later
 --   hive magic crop [plots]  Mystical Agriculture farm: hive magic iron,gold 2x1. A farm that also puts growth accelerators
 --                        under the crops, upgrades the soil, fertilizes, and makes its own seeds on an infusion altar
@@ -107,6 +107,73 @@ local CROPS = { -- seed item, age when ripe, the fruit for crops that grow it ne
 }
 local FOOD = { cow = "wheat", sheep = "wheat", goat = "wheat", pig = "carrot", chicken = "wheat_seeds" }
 local function words(text) local t = {}; for w in text:gmatch("%S+") do t[#t + 1] = w end return t end
+
+---------------------------------------------------------------- MYSTICAL AGRICULTURE AND THE STORAGE NETWORK
+-- seed, tier, and what the infusion altar wants four of (beside four essences of that tier). - = the turtle only plants it.
+-- A number is a mob: four soul jars with that many souls, which a Soul Extractor fills from its drops.
+-- ">" means: the first of these that exists in the pack. Made from the ATM10 7.x scripts and Mystical Agriculture 8.0.30.
+local MA = "mysticalagriculture:"
+local MAGIC, JAR = {}, MA .. "soul_jar"
+local function full(id) return (id:gsub("mc:", "minecraft:"):gsub("ma:", MA):gsub("mg:", "mysticalagradditions:"):gsub("ac:", "allthecompressed:")) end
+for name, tier, mat in ([[
+air 1 ma:air_agglomeratio deepslate 1 mc:deepslate dirt 1 mc:dirt earth 1 ma:earth_agglomeratio fire 1 ma:fire_agglomeratio ice 1 mc:ice inferium 1 -
+stone 1 mc:stone water 1 ma:water_agglomeratio wood 1 #mc:logs aluminum 2 #c:ingots/aluminum amethyst 2 mc:amethyst_shard apatite 2 #c:gems/apatite
+armadillo 2 6 basalt 2 #chisel:basalt chicken 2 8 coal 2 mc:coal coral 2 ma:coral_agglomeratio cow 2 8 dye 2 ma:dye_agglomeratio fish 2 6
+grains_of_infinity 2 enderio:grains_of_infinity honey 2 ma:honey_agglomeratio kivi 2 xycraft_world:kivi limestone 2 #ma:material/limestone
+marble 2 #ma:material/marble menril 2 integrateddynamics:menril_berries nature 2 ma:nature_agglomeratio nether 2 ma:nether_agglomeratio pig 2 8
+rubber 2 #c:rubber saltpeter 2 #c:dusts/saltpeter sheep 2 8 silicon 2 #c:silicon slime 2 12 squid 2 6 sulfur 2 #c:dusts/sulfur turtle 2 6
+unexplored_wood 2 #regions_unexplored:logs azure_silver 3 #c:ingots/azure_silver black_quartz 3 #c:gems/black_quartz
+brass 3 ac:brass_block_1x>alltheores:brass_block bronze 3 ac:bronze_block_1x>#c:storage_blocks/bronze
+certus_quartz 3 ac:certus_quartz_block_1x>ae2:quartz_block conductive_alloy 3 ac:conductive_alloy_block_1x>#c:storage_blocks/conductive_alloy
+copper 3 #c:ingots/copper copper_alloy 3 ac:copper_alloy_block_1x>#c:storage_blocks/copper_alloy creeper 3 10 crimson_iron 3 #c:ingots/crimson_iron
+darkstone 3 forbidden_arcanus:darkstone glowstone 3 #c:dusts/glowstone graphite 3 ac:graphite_block_1x>bigreactors:graphite_block iron 3 #c:ingots/iron
+lead 3 #c:ingots/lead nether_quartz 3 #c:gems/quartz obsidian 3 mc:obsidian prismarine 3 ma:prismarine_agglomeratio rabbit 3 6
+redstone 3 #c:dusts/redstone redstone_alloy 3 ac:redstone_alloy_block_1x>#c:storage_blocks/redstone_alloy silver 3 #c:ingots/silver skeleton 3 10
+sky_stone 3 ae2:sky_stone_block spider 3 10 tin 3 #c:ingots/tin xychorium_gem 3 #c:gems/xychorium zinc 3 #c:ingots/zinc zombie 3 10 blaze 4 10
+blazing_crystal 4 ac:blazing_crystal_block_1x>#c:storage_blocks/blazing_crystal breeze 4 4
+compressed_iron 4 ac:compressed_iron_block_1x>#c:storage_blocks/compressed_iron constantan 4 ac:constantan_block_1x>#c:storage_blocks/constantan
+dark_steel 4 ac:dark_steel_block_1x>#c:storage_blocks/dark_steel electrum 4 ac:electrum_block_1x>#c:storage_blocks/electrum end 4 ma:end_agglomeratio
+enderman 4 8 energetic_alloy 4 ac:energetic_alloy_block_1x>#c:storage_blocks/energetic_alloy
+energized_steel 4 ac:energized_steel_block_1x>#c:storage_blocks/energized_steel experience 4 - fluix 4 ac:fluix_block_1x>ae2:fluix_block
+fluorite 4 #c:gems/fluorite ghast 4 4 gold 4 #c:ingots/gold hop_graphite 4 #c:dusts/hop_graphite invar 4 ac:invar_block_1x>#c:storage_blocks/invar
+lapis_lazuli 4 #c:gems/lapis nickel 4 #c:ingots/nickel osmium 4 #c:ingots/osmium peridot 4 #c:gems/peridot
+pulsating_alloy 4 ac:pulsating_alloy_block_1x>#c:storage_blocks/pulsating_alloy
+refined_glowstone 4 ac:refined_glowstone_block_1x>mekanism:block_refined_glowstone
+refined_obsidian 4 ac:refined_obsidian_block_1x>mekanism:block_refined_obsidian ruby 4 #c:gems/ruby sapphire 4 #c:gems/sapphire
+soularium 4 ac:soularium_block_1x>#c:storage_blocks/soularium soulium 4 ma:soulium_dust steel 4 ac:steel_block_1x>#c:storage_blocks/steel
+uranium 4 #c:ingots/uranium cyanite 5 ac:cyanite_block_1x>bigreactors:cyanite_block diamond 5 #c:gems/diamond emerald 5 #c:gems/emerald
+end_steel 5 ac:end_steel_block_1x>#c:storage_blocks/end_steel entro 5 ac:entro_block_1x iridium 5 #c:ingots/iridium netherite 5 mc:netherite_ingot
+niotic_crystal 5 ac:niotic_crystal_block_1x>#c:storage_blocks/niotic_crystal platinum 5 #c:ingots/platinum sky_steel 5 ac:sky_steel_block_1x
+spirited_crystal 5 ac:spirited_crystal_block_1x>#c:storage_blocks/spirited_crystal uraninite 5 powah:uraninite
+vibrant_alloy 5 ac:vibrant_alloy_block_1x>#c:storage_blocks/vibrant_alloy wither_skeleton 5 8 yellorium 5 #c:ingots/yellorium
+dragon_egg 6 mg:dragon_scale nether_star 6 mc:nether_star nitro_crystal 6 ac:nitro_crystal_block_1x>#c:storage_blocks/nitro_crystal
+allthemodium 7 #c:storage_blocks/allthemodium unobtainium 7 #c:storage_blocks/unobtainium vibranium 7 #c:storage_blocks/vibranium
+]]):gmatch("(%S+) (%d) (%S+)") do 
+  local souls = mat:match("^%d+$")
+  if souls then mat = ('%s{"%s":{type:"%s%s",souls:%s.0d}}'):format(JAR, JAR, MA, name, souls) elseif mat == "-" then mat = nil else mat = full(mat) end
+  MAGIC[name] = { name = name, tier = tonumber(tier), mat = mat, mob = souls ~= nil }
+ end
+local function seedId(m) return (m.tier == 6 and "mysticalagradditions:" or MA) .. m.name .. "_seeds" end
+local function magic(id) return MAGIC[id:match("^mystical%w+:(.+)_seeds$") or id:match("^mystical%w+:(.+)_crop$") or ""] end
+local function pretty(word) return (word:gsub("^.*:", ""):gsub("_seeds$", ""):gsub("@.*$", ""):gsub("_", " ")) end
+local function search(list, find, name) -- names that begin with it come first: iron before crimson iron
+  local first, rest = {}, {}
+  for _, o in ipairs(list) do
+    local at = name(o):find(find, 1, true)
+    if at then table.insert(at == 1 and first or rest, o) end
+  end
+  for _, o in ipairs(rest) do first[#first + 1] = o end
+  return first
+end
+local function cropList(magicOnly) -- { name, seed or word, tier }, plain crops first, then magic ones by tier
+  local list, spells = {}, {}
+  if not magicOnly then for _, c in ipairs({ "wheat", "carrot", "potato", "beetroot", "melon", "pumpkin" }) do list[#list + 1] = { c, c } end end
+  for _, m in pairs(MAGIC) do spells[#spells + 1] = { pretty(m.name), seedId(m), m.tier } end
+  table.sort(spells, function(p, q) if p[3] ~= q[3] then return p[3] < q[3] end return p[1] < q[1] end)
+  for _, m in ipairs(spells) do list[#list + 1] = m end
+  return list
+end
+
 
 -- Our own source and a fingerprint of it, so the control room can spot and update old copies
 local PROGRAM = shell.getRunningProgram()
@@ -546,7 +613,7 @@ if job == "base" then
   local TABS = { "TURTLES", "ORES", "FARM", "STATS", "ALERTS", "SETUP" }
   local view = { term = "TURTLES", wall = ores.wall or "TURTLES" }
   local store, stockPage = nil, 0 -- what the storage system holds, refreshed by stocker()
-  local farmAt, plotAt = 0, nil -- farm turtle and plot chosen on the FARM page, nil = every plot
+  local farm = { at = 0, sel = {}, open = {}, find = "", page = 0 } -- FARM page: which turtle, the plots picked, screens showing the crops, and the search there
   local part = "ITEMS" -- section of the STATS page
   local roll = { top = 0, held = -60, on = {} } -- turtle lists: turtles above the first line, when that was changed, what each screen shows
   function roll.to(name, top)
@@ -566,9 +633,10 @@ if job == "base" then
     local w, h = screen.getSize()
     local t, mine = window.create(screen, 1, 1, w, h, false), {}
     local u = { w = w, h = h, here = name == "term" and "term" or "wall" }
+    local art = {} -- cells of the icons: character, color, background
     local ground, letters, ink = {}, {}, {} -- color per third, then text and its color per cell
     for i = 1, 3 * h do ground[i] = {} end
-    for y = 1, h do letters[y], ink[y] = {}, {} end
+    for y = 1, h do letters[y], ink[y], art[y] = {}, {}, {} end
     local function fill(x, bw, from, to, color)
       for i = math.max(1, from), math.min(3 * h, to) do
         for c = math.max(1, x), math.min(w, x + bw - 1) do ground[i][c] = color end
@@ -586,6 +654,32 @@ if job == "base" then
       fill(x, bw, from, to, bg)
       u.put(x + math.floor((bw - #text) / 2), y, text, fg, bg)
       if fn then mine[#mine + 1] = { x, x + bw - 1, math.floor((from - 1) / 3) + 1, math.floor((to - 1) / 3) + 1, fn } end
+    end
+    function u.box(x, y, bw, bh, color, fn, slim) -- a button of whole rows; slim leaves the last third free, where rows cannot
+      fill(x, bw, 3 * y - 2, 3 * (y + bh - 1) - (slim and 1 or 0), color)
+      if fn then mine[#mine + 1] = { x, x + bw - 1, y, y + bh - 1, fn } end
+    end
+    function u.icon(x, y, size, crop, back, low) -- 4 x 3 characters times size, 4 x 2 when low. Every character has 2 x 3 dots in two colors
+      local dots, tint = farm.icon(crop)
+      local lines = low and { 2, 3, 4, 5, 6, 8 } or { 1, 2, 3, 4, 5, 6, 7, 8, 9 }
+      for cy = 0, #lines / 3 * size - 1 do for cx = 0, 4 * size - 1 do
+        local cell, n = {}, {}
+        for i = 0, 5 do
+          local line = lines[math.floor((3 * cy + math.floor(i / 2)) / size) + 1]
+          local column = math.floor((2 * cx + i % 2) / size) + 1
+          local color = tint[dots[line]:sub(column, column)] or back
+          cell[i], n[color] = color, (n[color] or 0) + 1
+        end
+        local one, two
+        for color, k in pairs(n) do if not one or k > n[one] or k == n[one] and color < one then one = color end end
+        for color, k in pairs(n) do if color ~= one and (not two or k > n[two] or k == n[two] and color < two) then two = color end end
+        if two and y + cy <= h then
+          if one == back then one, two = two, one end -- a third color becomes part of the icon, not a hole in it
+          local bits, flip = 0, cell[5] ~= two -- the last dot always has the background color
+          for i = 0, 4 do if (cell[i] ~= two) ~= flip then bits = bits + 2 ^ i end end
+          art[y + cy][x + cx] = { string.char(128 + bits), flip and two or one, flip and one or two }
+        elseif y + cy <= h then art[y + cy][x + cx] = { " ", one, one } end
+      end end
     end
     function u.row(y, pad, list) -- buttons sharing the full width: { text, color, action, text color }
       local space, bw = 2 -- columns between two buttons, 1 when the texts would not fit
@@ -617,6 +711,7 @@ if job == "base" then
           elseif top == mid then char, front = "\143", top
           elseif top == low then char, front = "\140", mid
           else char, front = "\131", top end -- with three colors the middle one gives way
+          if art[y][x] then char, front, back = table.unpack(art[y][x]) end
           text[x], fg[x], bg[x] = char, colors.toBlit(front), colors.toBlit(back)
         end
         t.setCursorPos(1, y); t.blit(table.concat(text), table.concat(fg), table.concat(bg))
@@ -630,7 +725,7 @@ if job == "base" then
       local text = tab == "ALERTS" and trouble > 0 and "ALERT " .. trouble or behind > 0 and "UPDATE" or tab
       local on = tab == active
       tabs[i] = { text, on and colors.white or tab == "ALERTS" and trouble > 0 and colors.red or behind > 0 and colors.orange or colors.gray, function()
-        typing, sure, view[u.here] = nil, nil, tab
+        typing, sure, view[u.here], farm.open[u.here] = nil, nil, tab, nil
         if u.here == "wall" then ores.wall = tab; saveOres() end
       end, on and colors.black or colors.white }
     end
@@ -953,6 +1048,107 @@ if job == "base" then
     u.show()
   end
 
+  ---- FARM page: the field as it lies there, one square button per plot. ComputerCraft cannot show the pictures of the
+  -- game's items, so the icons are small drawings: a shape for the kind of thing, and its color.
+  -- 8 x 9 dots; c = its color, h = lighter, d = darker, others are fixed colors.
+  local SHAPES = {
+    ingot = "........|...hhhhh|..hhhhhc|.hhhhhcc|cccccccc|cccccccd|ccccccd.|........|........",
+    gem = "..cccc..|.hhccdd.|hhhccddd|hhhccddd|.hhccdd.|.hhccdd.|..hccd..|..hccd..|...cc...",
+    dust = "........|........|...hh...|..hhcc..|..hccc..|.hcchcc.|.ccccccd|hcchcccd|ccccccdd",
+    block = "hhhhhhhh|hccccccd|hcchhccd|hccccccd|hcdcccc.|hccccdcd|hcccccc.|hchccccd|dddddddd",
+    orb = "..hhhh..|.hhcccc.|hhcccccc|hccccccc|cccccccd|cccccccd|ccccccdd|.ccccdd.|..dddd..",
+    mob = "hhhhhhhh|cccccccc|cccccccc|ckkcckkc|ckkcckkc|cccccccc|ccckkccc|cckkkkcc|cccccccc",
+    wheat = "y..yy..y|yy.yy.yy|oy.oy.oy|yy.yy.yy|oy.oy.oy|.y.yy.y.|.gggggg.|..gggg..|..gggg..",
+    carrot = ".....g.g|....ggg.|...gggg.|..oooog.|.ooooo..|.ooyoo..|.oooo...|ooo.....|oo......",
+    potato = "........|..yyyy..|.yynnyy.|yynnnnnn|ynnnynnn|nnnnnnnn|nynnnnn.|.nnnnnn.|..nnnn..",
+    beetroot = "..g..g..|...gg...|...gg...|.rprrrr.|rprrrrrr|rrrrrrrr|rrrrrrrr|.rrrrrr.|...rr...",
+    melon = "gggggggg|glgglggl|glgglggl|glgglggl|glgglggl|glgglggl|glgglggl|glgglggl|gggggggg",
+    pumpkin = "...gg...|...gg...|oooooooo|okkookko|okkookko|oooooooo|okkkkkko|ookkkkoo|oooooooo",
+  }
+  local TINTS = {} -- magic crops by color
+  for color, list in pairs({
+    white = "air ghast",
+    lightGray = "iron stone aluminum armadillo limestone marble silicon silver skeleton tin nether_quartz certus_quartz sheep steel platinum iridium lead graphite invar nickel",
+    yellow = "gold glowstone honey sulfur brass blaze electrum energized_steel refined_glowstone yellorium nether_star sky_steel end end_steel",
+    orange = "fire copper bronze copper_alloy blazing_crystal conductive_alloy energetic_alloy allthemodium constantan",
+    red = "redstone redstone_alloy ruby crimson_iron nether dye spirited_crystal chicken",
+    brown = "dirt wood unexplored_wood rubber cow basalt soularium soulium netherite rabbit",
+    lime = "inferium creeper slime experience peridot emerald uranium uraninite xychorium_gem vibrant_alloy",
+    green = "earth nature turtle zombie kivi",
+    cyan = "prismarine cyanite osmium pulsating_alloy menril vibranium zinc azure_silver breeze entro",
+    lightBlue = "diamond ice water fish apatite niotic_crystal hop_graphite fluorite saltpeter",
+    blue = "lapis_lazuli sapphire squid sky_stone",
+    purple = "obsidian amethyst fluix enderman unobtainium refined_obsidian dragon_egg",
+    magenta = "coral nitro_crystal", pink = "pig",
+    black = "coal deepslate spider black_quartz darkstone wither_skeleton grains_of_infinity dark_steel compressed_iron",
+  }) do for word in list:gmatch("%S+") do TINTS[word] = colors[color] end end
+  local LIGHTER = { white = "white", lightGray = "white", yellow = "white", orange = "yellow", red = "pink", brown = "orange", lime = "yellow", green = "lime",
+    cyan = "lightBlue", lightBlue = "white", blue = "lightBlue", purple = "magenta", magenta = "pink", pink = "white", black = "lightGray" }
+  local DARKER = { white = "lightGray", lightGray = "cyan", yellow = "orange", orange = "brown", red = "brown", brown = "black", lime = "green", green = "black",
+    cyan = "blue", lightBlue = "cyan", blue = "black", purple = "black", magenta = "purple", pink = "magenta", black = "black" }
+  local icons = {}
+  function farm.icon(crop) -- its dots, and what color each letter in them is; .c is the color of the crop
+    if icons[crop] then return icons[crop][1], icons[crop][2] end
+    local m = magic(crop)
+    local mat, shape = m and m.mat or "", "orb"
+    if CROPS[crop] then shape = crop
+    elseif not m or mat == "" or mat:find("agglomeratio") then shape = "orb"
+    elseif m.mob then shape = "mob"
+    elseif mat:find("ingot") or mat:find("alloy") or mat:find("steel") or mat:find("brass") or mat:find("bronze") or mat:find("electrum") or mat:find("invar") or m.tier == 7 then shape = "ingot"
+    elseif mat:find("gem") or mat:find("crystal") or mat:find("quartz") or mat:find("shard") or mat:find("fluix") or mat:find("nether_star") then shape = "gem"
+    elseif mat:find("dust") or mat:find("silicon") or mat:find("grains") then shape = "dust"
+    else shape = "block" end
+    local main = ({ wheat = colors.yellow, carrot = colors.orange, potato = colors.brown, beetroot = colors.red, melon = colors.green, pumpkin = colors.orange })[crop]
+      or m and TINTS[m.name] or colors.lime
+    local tint = { c = main, k = colors.black, y = colors.yellow, o = colors.orange, g = colors.green, l = colors.lime, n = colors.brown, r = colors.red, p = colors.pink }
+    for color in pairs(LIGHTER) do if colors[color] == main then tint.h, tint.d = colors[LIGHTER[color]], colors[DARKER[color]] end end
+    local dots = {}
+    for line in SHAPES[shape]:gmatch("[^|]+") do dots[#dots + 1] = line end
+    icons[crop] = { dots, tint }
+    return dots, tint
+  end
+  function farm.typing() return not typing and view.term == "FARM" and farm.open.term end
+  local function center(text, width)
+    text = text:sub(1, width)
+    local left = math.floor((width - #text) / 2)
+    return (" "):rep(left) .. text .. (" "):rep(width - #text - left)
+  end
+
+  local function drawCrops(u, title, all, choose) -- every crop as a tile; choose(crop)
+    local w, h = u.w, u.h
+    if u.free then u.put(2, 4, title .. (u.here == "term" and ", type to search: " .. farm.find:sub(-(w - #title - 32)) .. "_" or " GROWS:"), colors.orange) end
+    local find = u.here == "term" and farm.find:lower():gsub("_", " ") or ""
+    local list = search(cropList(), find, function(c) return c[1] end)
+    if u.here == "term" and farm.find:lower():find("^[%w_%.%-]+:[%w_/%.%-]+$") then list = { { pretty(farm.find:lower()), farm.find:lower() } } end -- a seed of another mod
+    local across, down = math.floor((w - 1) / 10), math.floor((h - 7) / 6)
+    local fit = across * down
+    local pages = math.max(1, math.ceil(#list / fit))
+    farm.page = math.min(farm.page, pages - 1)
+    if u.here == "term" then farm.first = list[1] and function() choose(list[1][2]) end end
+    if not list[1] then
+      u.put(2, 7, "I do not know that one. For another mod,", colors.lightGray)
+      u.put(2, 8, "type its full seed id, like mod:rice_seeds", colors.lightGray)
+    end
+    for i = 1, math.min(fit, #list - farm.page * fit) do
+      local c = list[farm.page * fit + i]
+      local x, y = 2 + (i - 1) % across * 10, 5 + math.floor((i - 1) / across) * 6
+      local back, front = all[c[2]] and colors.white or colors.gray, all[c[2]] and colors.black or colors.white
+      u.box(x, y, 9, 5, back, function() choose(c[2]) end)
+      u.icon(x + 2, y, 1, c[2], back)
+      if c[3] then u.put(x + 7, y, "T" .. c[3], all[c[2]] and colors.gray or colors.lightGray, back) end
+      local name, rest = c[1], ""
+      if #name > 9 then
+        local cut = name:sub(1, 10):match("^.*() ") or name:find(" ") or 10 -- break at a space
+        name, rest = name:sub(1, cut - 1), name:sub(cut):gsub("^ ", "")
+      end
+      u.put(x, y + 3, center(name, 9), front, back); u.put(x, y + 4, center(rest, 9), front, back)
+    end
+    local function turn(by) return function() farm.page = (farm.page + by) % pages end end
+    local go = pages > 1 and colors.blue or colors.gray
+    u.row(h - 1, 2, { { "< BACK", go, turn(-1) }, { ("NEXT %d/%d >"):format(farm.page + 1, pages), go, turn(1) }, { "CANCEL", colors.red, function() farm.open[u.here] = nil end } })
+    u.show()
+  end
+
   local function drawFarm(name, screen)
     local u = page(name, screen, "FARM")
     local w, h, farms = u.w, u.h, {}
@@ -963,43 +1159,95 @@ if job == "base" then
       u.put(2, 9, "and choose FARM or MAGIC FARM there", colors.lightGray)
       return u.show()
     end
-    local id = farms[farmAt % #farms + 1]
+    local id = farms[farm.at % #farms + 1]
+    if farm.id ~= id then farm.id, farm.sel = id, {} end -- turtles may come and go
     local c = crew[id]
     local now, wanted, grow = words(c.crops), words(ores.farm[id] or c.crops), c.grow or {}
-    if plotAt and plotAt > #now then plotAt = nil end
-    if u.free then u.put(2, 4, (c.name .. ": " .. (c.state:gsub("^! ", ""))):sub(1, w - 15), c.state:sub(1, 1) == "!" and colors.red or colors.lime) end
-    local cols = c.cols and c.cols > 1 and c.cols or math.min(5, #now)
-    local rows = math.ceil(#now / cols)
-    local gap = 1
-    for g = 3, 2, -1 do if 6 + (rows - 1) * g + g - 2 <= h - 7 then gap = g; break end end
-    local bw = math.floor((w - 1) / cols) - 1
-    for p = 1, #now do
-      local x, y = 2 + (p - 1) % cols * (bw + 1), 6 + math.floor((p - 1) / cols) * gap
-      local g, crop = grow[p], (now[p]:gsub("^.*:", ""))
-      local text = now[p] ~= wanted[p] and "> " .. wanted[p] or g and crop:sub(1, bw - 5) .. (" %d%%"):format(g) or crop
-      local shade = now[p] ~= wanted[p] and colors.purple or not g and colors.gray or g >= 75 and colors.green or g >= 35 and colors.orange or colors.brown
-      u.big(x, y, bw, math.max(0, gap - 2), text, plotAt == p and colors.white or shade, function() plotAt = plotAt ~= p and p or nil end, plotAt == p and colors.black or colors.white)
+    if #wanted ~= #now then wanted = words(c.crops) end
+    local picks, only = 0, nil
+    for p in pairs(farm.sel) do if p > #now then farm.sel[p] = nil else picks, only = picks + 1, p end end
+    local counts, kinds = {}, {} -- what grows on the chosen plots
+    for p, crop in ipairs(wanted) do
+      if picks == 0 or farm.sel[p] then
+        if not counts[crop] then counts[crop] = 0; kinds[#kinds + 1] = crop end
+        counts[crop] = counts[crop] + 1
+      end
     end
-    local old = c.version and c.version ~= version
-    local dry = old or c.pond ~= "endless"
-    local water = old and "This turtle still runs an old version" or "WATER: " .. (c.pond or "?"):sub(1, w - 10)
-    local above = 6 + (rows - 1) * gap + gap - 2 < h - 7 -- is there a row left for it?
-    if above then u.put(2, h - 7, water, dry and colors.orange or colors.lightBlue) end
-    u.put(2, h - 6, plotAt and ("PLOT %d GROWS:"):format(plotAt) or dry and not above and water or "EVERY PLOT GROWS (tap one to change only that):", colors.orange)
-    local list = {}
-    for i, crop in ipairs({ "wheat", "carrot", "potato", "beetroot", "melon", "pumpkin" }) do
-      local on = true
-      for p = 1, #wanted do if (not plotAt or plotAt == p) and wanted[p] ~= crop then on = false end end
-      list[i] = { crop == "beetroot" and "BEET" or crop:upper(), on and colors.green or colors.gray, function()
-        for p = 1, #wanted do if not plotAt or plotAt == p then wanted[p] = crop end end
+    table.sort(kinds, function(p, q) if counts[p] ~= counts[q] then return counts[p] > counts[q] end return p < q end)
+    local what = picks == 1 and "PLOT " .. only or picks > 1 and picks .. " PLOTS" or #now > 1 and "ALL PLOTS" or "THE PLOT"
+    if farm.open[u.here] then
+      return drawCrops(u, what, kinds[2] and {} or counts, function(crop)
+        for p = 1, #wanted do if picks == 0 or farm.sel[p] then wanted[p] = crop end end
         ores.farm[id] = table.concat(wanted, " "); saveOres()
         rednet.send(id, { crops = ores.farm[id] }, PROTO)
-      end }
+        farm.open[u.here], farm.sel = nil, {}
+      end)
     end
-    u.row(h - 4, 2, list)
-    list = { { ores.seeds ~= false and "EXTRA SEEDS: KEEP" or "EXTRA SEEDS: THROW", ores.seeds ~= false and colors.green or colors.brown, function() ores.seeds = ores.seeds == false; forAll("seeds"); saveOres() end } }
-    if farms[2] then list[2] = { ("NEXT FARM %d/%d >"):format(farmAt % #farms + 1, #farms), colors.blue, function() farmAt, plotAt = farmAt + 1, nil end } end
-    u.row(h - 1, 2, list)
+    if u.free then u.put(2, 4, (c.name .. ": " .. (c.state:gsub("^! ", ""))):sub(1, w - 15), c.state:sub(1, 1) == "!" and colors.red or colors.lime) end
+
+    -- The grid: as large as it gets, beside 18 columns for the buttons. A character is 6 x 9 dots, so 3 x 2 of them are a square.
+    local cols = math.max(1, c.cols or 1)
+    local rows = math.ceil(#now / cols)
+    local line = #now > 5 and (rows == 1 or cols == 1) -- a long line is folded, or its buttons would be tiny
+    if line then cols, rows = 5, math.ceil(#now / 5) end
+    local bh = math.floor((h - 3) / rows) - 1
+    local slim = bh < 1 -- more than eight rows on a small screen: only a third of a row is left between them
+    bh = math.max(1, bh)
+    local bw = math.max(1, math.min(math.floor(1.5 * bh + 0.5), math.floor((w - 20) / cols) - 1))
+    bh = math.min(bh, math.max(1, math.floor(bw / 1.5 + 0.5)))
+    for p = 1, #now do
+      local r = math.floor((p - 1) / cols)
+      local x, y = 2 + (p - 1) % cols * (bw + 1), 5 + (line and r or rows - 1 - r) * (bh + (slim and 0 or 1)) -- seen from the turtle: far plots on top
+      local on, crop, g = farm.sel[p], wanted[p], grow[p]
+      local back, front = on and colors.white or colors.gray, on and colors.black or colors.white
+      local _, tint = farm.icon(crop)
+      local function press() farm.sel[p] = not farm.sel[p] or nil end
+      if bh < 3 then
+        local shade = tint.c == colors.black and colors.gray or tint.c -- black would not show on this page
+        u.box(x, y, bw, bh, on and bh == 1 and colors.white or shade, press, slim)
+        if not slim then
+          local dark = shade == colors.gray or shade == colors.blue or shade == colors.brown or shade == colors.purple or shade == colors.green
+          if bh == 2 then u.put(x, y + 1, center(pretty(crop), bw), front, back) else u.put(x, y, center(pretty(crop), bw), not on and dark and colors.white or colors.black, on and colors.white or shade) end
+        end
+      else
+        u.box(x, y, bw, bh, back, press)
+        local tall = bh >= 7 -- room for the percentage
+        local space = bh - (tall and 2 or 1)
+        local size = math.max(1, math.min(math.floor(bw / 4), math.floor(space / 3)))
+        local high = space < 3 and 2 or 3 * size
+        if bw >= 4 then u.icon(x + math.floor((bw - 4 * size) / 2), y + math.floor((space - high) / 2), size, crop, back, space < 3) end
+        local full = now[p] ~= crop and bw or math.floor((g or 0) / 100 * bw + 0.5) -- the name fills up with green while the plot grows
+        local text = center(pretty(crop), bw)
+        u.put(x, y + bh - 1, text:sub(1, full), now[p] == crop and on and front or colors.white, now[p] ~= crop and colors.purple or on and back or colors.green)
+        u.put(x + full, y + bh - 1, text:sub(full + 1), front, back)
+        if tall then u.put(x, y + bh - 2, center(now[p] ~= crop and "changing" or g and g .. "%" or "", bw), front, back) end
+      end
+    end
+
+    local px = 3 + cols * (bw + 1)
+    local pw = w - px
+    local function say(y, text, color) u.put(px, y, text:sub(1, pw), color) end
+    local function legend(y, last) for i = 1, math.min(#kinds, last - y + 1) do
+      local _, tint = farm.icon(kinds[i])
+      u.put(px, y + i - 1, " ", nil, tint.c == colors.black and colors.gray or tint.c)
+      u.put(px + 2, y + i - 1, (counts[kinds[i]] .. " " .. pretty(kinds[i])):sub(1, pw - 2), colors.white)
+    end end
+    local old = c.version and c.version ~= version
+    say(5, what, colors.orange)
+    if picks == 1 then
+      say(6, pretty(wanted[only]), colors.white)
+      if now[only] ~= wanted[only] then say(7, "was " .. pretty(now[only]), colors.magenta)
+      else say(7, grow[only] and grow[only] .. "% grown" or "not measured yet", colors.lightGray) end
+    elseif old or c.pond ~= "endless" then
+      say(6, old and "Old version" or "WATER:", colors.orange); say(7, old and "on this turtle" or c.pond or "?", colors.orange)
+    elseif picks > 1 or slim then legend(6, 7)
+    else say(6, line and "Plot 1: top left" or "Turtle: lower left", colors.lightGray); say(7, "Tap plots to pick", colors.lightGray) end
+    local function side(y, text, color, fn) u.big(px, y, pw, 2, text, color, fn) end
+    side(9, picks == 0 and #now > 1 and "CHANGE ALL" or "CHANGE CROP", colors.green, function() farm.open[u.here], farm.find, farm.page = true, "", 0 end)
+    if picks > 0 then side(12, "UNSELECT", colors.blue, function() farm.sel = {} end) end
+    side(15, ores.seeds ~= false and "EXTRA SEEDS: KEEP" or "EXTRA SEEDS: THROW", ores.seeds ~= false and colors.cyan or colors.brown, function() ores.seeds = ores.seeds == false; forAll("seeds"); saveOres() end)
+    if farms[2] then side(18, ("NEXT FARM %d/%d >"):format(farm.at % #farms + 1, #farms), colors.blue, function() farm.at = farm.at + 1 end) end
+    if h > 24 then legend(21, h) end
     u.show()
   end
 
@@ -1218,6 +1466,15 @@ if job == "base" then
         typing = typing:sub(1, -2); os.queueEvent("hive_draw")
       elseif typing and ev == "key" and (a == keys.enter or a == keys.numPadEnter) then
         submit(); os.queueEvent("hive_draw")
+      elseif farm.typing() and (ev == "char" or ev == "paste") then
+        farm.find, farm.page = (farm.find .. a):sub(1, 40), 0; os.queueEvent("hive_draw")
+      elseif farm.typing() and ev == "key" and a == keys.backspace then
+        farm.find, farm.page = farm.find:sub(1, -2), 0; os.queueEvent("hive_draw")
+      elseif farm.typing() and ev == "key" and (a == keys.enter or a == keys.numPadEnter) then
+        if farm.find ~= "" and farm.first then farm.first() end
+        os.queueEvent("hive_draw")
+      elseif farm.typing() and (ev == "mouse_scroll" or ev == "key" and (a == keys.pageUp or a == keys.pageDown)) then
+        farm.page = math.max(0, farm.page + (ev == "mouse_scroll" and a or a == keys.pageUp and -1 or 1)); os.queueEvent("hive_draw")
       elseif not typing and roll.on.term and (ev == "mouse_scroll" or ev == "key") then
         local r = roll.on.term
         local by = ev == "mouse_scroll" and a or ({ [keys.up] = -1, [keys.down] = 1, [keys.pageUp] = 1 - r.fit, [keys.pageDown] = r.fit - 1, [keys.home] = -r.max, [keys["end"]] = r.max })[a]
@@ -1371,58 +1628,12 @@ function ui.complain(text)
   local f = fs.open("hive.log", "w"); f.write(textutils.serialize(ui.trouble)); f.close()
 end
 
----------------------------------------------------------------- MYSTICAL AGRICULTURE AND THE STORAGE NETWORK
--- seed, tier, and what the infusion altar wants four of (beside four essences of that tier). - = the turtle only plants it.
--- A number is a mob: four soul jars with that many souls, which a Soul Extractor fills from its drops.
--- ">" means: the first of these that exists in the pack. Made from the ATM10 7.x scripts and Mystical Agriculture 8.0.30.
-local MA = "mysticalagriculture:"
-local MAGIC, JAR = {}, MA .. "soul_jar"
-local function full(id) return (id:gsub("mc:", "minecraft:"):gsub("ma:", MA):gsub("mg:", "mysticalagradditions:"):gsub("ac:", "allthecompressed:")) end
-for name, tier, mat in ([[
-air 1 ma:air_agglomeratio deepslate 1 mc:deepslate dirt 1 mc:dirt earth 1 ma:earth_agglomeratio fire 1 ma:fire_agglomeratio ice 1 mc:ice inferium 1 -
-stone 1 mc:stone water 1 ma:water_agglomeratio wood 1 #mc:logs aluminum 2 #c:ingots/aluminum amethyst 2 mc:amethyst_shard apatite 2 #c:gems/apatite
-armadillo 2 6 basalt 2 #chisel:basalt chicken 2 8 coal 2 mc:coal coral 2 ma:coral_agglomeratio cow 2 8 dye 2 ma:dye_agglomeratio fish 2 6
-grains_of_infinity 2 enderio:grains_of_infinity honey 2 ma:honey_agglomeratio kivi 2 xycraft_world:kivi limestone 2 #ma:material/limestone
-marble 2 #ma:material/marble menril 2 integrateddynamics:menril_berries nature 2 ma:nature_agglomeratio nether 2 ma:nether_agglomeratio pig 2 8
-rubber 2 #c:rubber saltpeter 2 #c:dusts/saltpeter sheep 2 8 silicon 2 #c:silicon slime 2 12 squid 2 6 sulfur 2 #c:dusts/sulfur turtle 2 6
-unexplored_wood 2 #regions_unexplored:logs azure_silver 3 #c:ingots/azure_silver black_quartz 3 #c:gems/black_quartz
-brass 3 ac:brass_block_1x>alltheores:brass_block bronze 3 ac:bronze_block_1x>#c:storage_blocks/bronze
-certus_quartz 3 ac:certus_quartz_block_1x>ae2:quartz_block conductive_alloy 3 ac:conductive_alloy_block_1x>#c:storage_blocks/conductive_alloy
-copper 3 #c:ingots/copper copper_alloy 3 ac:copper_alloy_block_1x>#c:storage_blocks/copper_alloy creeper 3 10 crimson_iron 3 #c:ingots/crimson_iron
-darkstone 3 forbidden_arcanus:darkstone glowstone 3 #c:dusts/glowstone graphite 3 ac:graphite_block_1x>bigreactors:graphite_block iron 3 #c:ingots/iron
-lead 3 #c:ingots/lead nether_quartz 3 #c:gems/quartz obsidian 3 mc:obsidian prismarine 3 ma:prismarine_agglomeratio rabbit 3 6
-redstone 3 #c:dusts/redstone redstone_alloy 3 ac:redstone_alloy_block_1x>#c:storage_blocks/redstone_alloy silver 3 #c:ingots/silver skeleton 3 10
-sky_stone 3 ae2:sky_stone_block spider 3 10 tin 3 #c:ingots/tin xychorium_gem 3 #c:gems/xychorium zinc 3 #c:ingots/zinc zombie 3 10 blaze 4 10
-blazing_crystal 4 ac:blazing_crystal_block_1x>#c:storage_blocks/blazing_crystal breeze 4 4
-compressed_iron 4 ac:compressed_iron_block_1x>#c:storage_blocks/compressed_iron constantan 4 ac:constantan_block_1x>#c:storage_blocks/constantan
-dark_steel 4 ac:dark_steel_block_1x>#c:storage_blocks/dark_steel electrum 4 ac:electrum_block_1x>#c:storage_blocks/electrum end 4 ma:end_agglomeratio
-enderman 4 8 energetic_alloy 4 ac:energetic_alloy_block_1x>#c:storage_blocks/energetic_alloy
-energized_steel 4 ac:energized_steel_block_1x>#c:storage_blocks/energized_steel experience 4 - fluix 4 ac:fluix_block_1x>ae2:fluix_block
-fluorite 4 #c:gems/fluorite ghast 4 4 gold 4 #c:ingots/gold hop_graphite 4 #c:dusts/hop_graphite invar 4 ac:invar_block_1x>#c:storage_blocks/invar
-lapis_lazuli 4 #c:gems/lapis nickel 4 #c:ingots/nickel osmium 4 #c:ingots/osmium peridot 4 #c:gems/peridot
-pulsating_alloy 4 ac:pulsating_alloy_block_1x>#c:storage_blocks/pulsating_alloy
-refined_glowstone 4 ac:refined_glowstone_block_1x>mekanism:block_refined_glowstone
-refined_obsidian 4 ac:refined_obsidian_block_1x>mekanism:block_refined_obsidian ruby 4 #c:gems/ruby sapphire 4 #c:gems/sapphire
-soularium 4 ac:soularium_block_1x>#c:storage_blocks/soularium soulium 4 ma:soulium_dust steel 4 ac:steel_block_1x>#c:storage_blocks/steel
-uranium 4 #c:ingots/uranium cyanite 5 ac:cyanite_block_1x>bigreactors:cyanite_block diamond 5 #c:gems/diamond emerald 5 #c:gems/emerald
-end_steel 5 ac:end_steel_block_1x>#c:storage_blocks/end_steel entro 5 ac:entro_block_1x iridium 5 #c:ingots/iridium netherite 5 mc:netherite_ingot
-niotic_crystal 5 ac:niotic_crystal_block_1x>#c:storage_blocks/niotic_crystal platinum 5 #c:ingots/platinum sky_steel 5 ac:sky_steel_block_1x
-spirited_crystal 5 ac:spirited_crystal_block_1x>#c:storage_blocks/spirited_crystal uraninite 5 powah:uraninite
-vibrant_alloy 5 ac:vibrant_alloy_block_1x>#c:storage_blocks/vibrant_alloy wither_skeleton 5 8 yellorium 5 #c:ingots/yellorium
-dragon_egg 6 mg:dragon_scale nether_star 6 mc:nether_star nitro_crystal 6 ac:nitro_crystal_block_1x>#c:storage_blocks/nitro_crystal
-allthemodium 7 #c:storage_blocks/allthemodium unobtainium 7 #c:storage_blocks/unobtainium vibranium 7 #c:storage_blocks/vibranium
-]]):gmatch("(%S+) (%d) (%S+)") do 
-  local souls = mat:match("^%d+$")
-  if souls then mat = ('%s{"%s":{type:"%s%s",souls:%s.0d}}'):format(JAR, JAR, MA, name, souls) elseif mat == "-" then mat = nil else mat = full(mat) end
-  MAGIC[name] = { name = name, tier = tonumber(tier), mat = mat, mob = souls ~= nil }
- end
+---------------------------------------------------------------- THE INFUSION ALTAR AND THE STORAGE NETWORK
 local TIERS = { "inferium", "prudentium", "tertium", "imperium", "supremium" }
 local INFERIUM, ACCEL, ALTAR, PEDESTAL = MA .. "inferium_seeds", MA .. "inferium_growth_accelerator", MA .. "infusion_altar", MA .. "infusion_pedestal"
 local ESSENCE = { [6] = "mysticalagradditions:insanium_essence", [7] = "mysticalagradditions:insanium_block" }
 for t, name in ipairs(TIERS) do ESSENCE[t] = MA .. name .. "_essence" end
 local FERTILIZERS = { MA .. "mystical_fertilizer", MA .. "fertilized_essence" }
-local function seedId(m) return (m.tier == 6 and "mysticalagradditions:" or MA) .. m.name .. "_seeds" end
-local function magic(id) return MAGIC[id:match("^mystical%w+:(.+)_seeds$") or id:match("^mystical%w+:(.+)_crop$") or ""] end
 local function cruxOf(m) -- tiers 6 and 7 only grow with their own block under the farmland
   return m.tier == 6 and "mysticalagradditions:" .. m.name .. "_crux" or m.tier == 7 and "kubejs:magical_soil" or nil
 end
@@ -1457,17 +1668,6 @@ local function panel()
     end
     lines[#lines + 1] = text
     return lines
-  end
-  local function pretty(word) return (word:gsub("^.*:", ""):gsub("_seeds$", ""):gsub("@.*$", ""):gsub("_", " ")) end
-
-  local function search(list, find, name) -- names that begin with it come first: iron before crimson iron
-    local first, rest = {}, {}
-    for _, o in ipairs(list) do
-      local at = name(o):find(find, 1, true)
-      if at then table.insert(at == 1 and first or rest, o) end
-    end
-    for _, o in ipairs(rest) do first[#first + 1] = o end
-    return first
   end
 
   -- kinds of rows
@@ -1560,12 +1760,8 @@ local function panel()
     end)
   end
   local function crops(magicOnly, set)
-    local list = {}
-    if not magicOnly then for _, c in ipairs({ "wheat", "carrot", "potato", "beetroot", "melon", "pumpkin" }) do list[#list + 1] = { c, c } end end
-    local spells = {}
-    for _, m in pairs(MAGIC) do spells[#spells + 1] = m end
-    table.sort(spells, function(p, q) if p.tier ~= q.tier then return p.tier < q.tier end return p.name < q.name end)
-    for _, m in ipairs(spells) do list[#list + 1] = { ("%s  (magic, tier %d)"):format(pretty(m.name), m.tier), seedId(m) } end
+    local list = cropList(magicOnly)
+    for _, c in ipairs(list) do if c[3] then c[1] = ("%s  (magic, tier %d)"):format(c[1], c[3]) end end
     open(function(me)
       local rows, find = {}, me.text:lower():gsub("_", " ")
       for _, c in ipairs(search(list, find, function(c) return c[1] end)) do rows[#rows + 1] = button(c[1], function() set(c[2]); close() end) end
@@ -1642,10 +1838,11 @@ local function panel()
       local function add(r) rows[#rows + 1] = r end
       if d.job == "farm" or d.job == "magic" then
         local list, mixed = cropsOf(d), false
+        local function most(n) return math.max(math.floor(25 / n), n <= 10 and 10 or 1) end -- up to 10x10, or a line of 25
         for _, c in ipairs(list) do mixed = mixed or c ~= list[1] end
         add({ text = "Crop", value = mixed and "mixed" or pretty(list[1]), go = function() crops(d.job == "magic", function(word) d.crop, d.plots = word, {} end) end })
-        add(number("Plots ahead (9x9 each)", d, "rows", 1, math.floor(25 / d.cols)))
-        add(number("Plots to the right", d, "cols", 1, math.floor(25 / d.rows)))
+        add(number("Plots ahead (9x9 each)", d, "rows", 1, most(d.cols)))
+        add(number("Plots to the right", d, "cols", 1, most(d.rows)))
         if list[2] then add(button("Another crop per plot...", function() plots(d) end)) end
         add(switch("Extra seeds", d.seeds, function(v) d.seeds = v end, "keep", "throw away"))
       elseif d.job == "tree" then
@@ -1936,7 +2133,7 @@ else
     crop = list[1]
     local rows, cols = (args[3] or "1"):lower():match("^(%d+)x(%d+)$")
     rows, cols = tonumber(rows or args[3] or 1), tonumber(cols or 1)
-    if not rows or rows < 1 or cols < 1 or rows * cols > 25 then error("Plots: 4 for a line of four, or 2x2 or 3x3 for a square", 0) end
+    if not rows or rows < 1 or cols < 1 or rows * cols > 25 and math.max(rows, cols) > 10 then error("Plots: 4 for a line of four, or 3x3 for a square, up to 10x10", 0) end
     size, plots = rows * cols, { rows, cols }
     crops = {}
     for p = 1, size do crops[p] = list[(p - 1) % #list + 1] end

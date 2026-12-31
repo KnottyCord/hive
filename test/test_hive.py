@@ -315,8 +315,8 @@ assert shown(crowd([W(1)]*2,wall=(51,19),secs=12))==R(3,6) and shown(crowd([T(30
 assert shown(crowd([W(1)]*2,wall=(51,19),secs=74))==R(5,8)
 w=crowd([W(1)]*8,wall=(79,38)); assert shown(w)==R(5,14)
 
-# the control room installs this version by itself, once: from 48 (49 never started in the game) and from 50
-for old in ['ac1a57d','fa8a092','57612b2']:
+# the control room installs this version by itself, once: from 48 (49 never started in the game) 50, 52 and 53
+for old in ['ac1a57d','fa8a092','57612b2','8dbddc6']:
     was=subprocess.run(['git','-C',H,'show',old+':hive.lua'],capture_output=True,text=True).stdout
     if not was: continue
     w=blank(); w.wide=51; w.code=was; w.web=code; w.files=lua.eval('{["hive.url"]="http://x",["hive.lua"]="x"}')
@@ -346,10 +346,46 @@ real=code; code=code.replace('buttons[name] = mine','buttons[name] = mine; redne
 farm='{["hive.stats"]=[[{life={},by={},last={},lava={%s}}]]}'%','.join('{x=%d,y=1,z=0,n=5}'%(40*i) for i in range(14))
 TAB=lambda i:C(4+8*i,2)
 for wall in (None,(51,19),(79,38),(164,81)):
-    for name,evs in {'turtles':[],'ores':[TAB(1)],'add':[TAB(1),C(5,18)],'farm':[TAB(2)],'stats':[TAB(3)],'lava':[TAB(3),C(30,6)],'rare':[RARE,TAB(3),C(48,6)],'setup':[TAB(5)]}.items():
-        if wall and name=='add': continue
-        page={'lava':'STATS','rare':'STATS'}.get(name,name.upper())
+    for name,evs in {'turtles':[],'ores':[TAB(1)],'add':[TAB(1),C(5,18)],'farm':[TAB(2)],'crops':[TAB(2),C(48,9)],'stats':[TAB(3)],'lava':[TAB(3),C(30,6)],'rare':[RARE,TAB(3),C(48,6)],'setup':[TAB(5)]}.items():
+        if wall and name in ('add','crops'): continue
+        page={'lava':'STATS','rare':'STATS','crops':'FARM'}.get(name,name.upper())
         w=crowd(evs+([('monitor_touch','top',int(wall[0]*(.58 if name=='lava' else .94)),6)] if wall and name in ('lava','rare') else []),wall=wall,files=farm.replace('={life','={life') if not wall else farm[:-1]+',["hive.ores"]=[[{all="iron",one={},custom={},farm={},seen={},own={},wood="",wall="%s"}]]}'%page,farmer=True)
         shot2(w,name+str(wall)); apart(w,(name,wall))
 code=real
+
+# the FARM page: one square button per plot, laid out like the field; tap plots, choose a crop
+def field(crops,cols,evs=[],secs=8):
+    w=blank(); w.wide=51; w.files['hive.lua']='x'
+    e=['{"rednet_message",15,{state="Docked",name="Farm-15",job="farm",fuel=1500,version=1,order="go",boss=7,crops=%s,cols=%d,grow={},box=0.3,pond="endless",seeds=true},"hive"}'%(q(' '.join(crops)),cols)]
+    w.events=lua.eval('{%s}'%','.join(e+[x for z in [('timer',0),C(20,2)]+evs for x in (ev(z),ev(('timer',0)))]))
+    go(w,['base'],secs); return w
+def crops_sent(w): return [m[2].crops.split(' ') for m in w.sent.values() if m[1]==15 and m[2].crops] if w.sent else []
+def buttons(w): return [tuple(b[i] for i in (1,2,3,4)) for b in [m[2] for m in w.sent.values() if m[1]==0][-1].values()]
+SEED=lambda n:M+n+'_seeds'
+nine=[SEED('inferium')]*9; CHANGE=C(30,9)
+w=field(nine,3); shot2(w,'farm 3x3'); assert not crops_sent(w)
+# plot 1 is the nearest one on the left: at the bottom; plot 9 is far right, at the top
+w=field(nine,3,[C(4,17),C(18,6),CHANGE,"'i","'r","'o","'n",'enter']); assert crops_sent(w)[-1]==[SEED('iron')]+nine[1:8]+[SEED('iron')]
+w=field(nine,3,[CHANGE,C(4,6)]); assert crops_sent(w)[-1]==['wheat']*9, 'no plot picked: all of them'
+assert not crops_sent(field(nine,3,[C(4,17),CHANGE,C(45,18)])) and not crops_sent(field(nine,3,[C(4,17),CHANGE,C(12,2),C(20,2),"'i",'enter'])), 'CANCEL, or another page'
+w=field(nine,3,[C(4,17),C(4,17),C(11,17),CHANGE]+["'"+c for c in 'croptopia:rice_seeds']+['enter'],12); assert crops_sent(w)[-1]==nine[:1]+['croptopia:rice_seeds']+nine[2:], 'a seed of another mod; a second tap lets go'
+seen=set()
+for n in range(13): # every icon can be drawn
+    w=field(nine,3,[CHANGE]+[C(25,18)]*n,40); seen.add(re.search(r'NEXT (\d+/\d+)',full(w)[17])[1])
+assert len(seen)==13 and '13/13' in seen,seen
+if True: # each button lets us know where it is
+    real=code; code=code.replace('buttons[name] = mine','buttons[name] = mine; rednet.send(0, mine)')
+    for rows,cols in [(1,1),(2,2),(3,3),(4,1),(1,4),(12,1),(25,1),(1,25),(4,4),(5,5),(2,12),(8,3),(12,2),(6,6),(8,8),(10,10)]:
+        n=rows*cols; w=field(['wheat']*n,cols); T=[b for b in buttons(w) if b[2]>=5 and b[1]<w.wide-18]; assert len(T)==n,(rows,cols,len(T))
+        assert all(b[1]<=51 and b[3]<=19 for b in T) and len({(b[1]-b[0],b[3]-b[2]) for b in T})==1
+        assert all(p[0]>r[1]+1 or r[0]>p[1]+1 or p[2]>r[3]+(rows<9) or r[2]>p[3]+(rows<9) for i,p in enumerate(T) for r in T[:i]),(rows,cols,'a column and a row between them')
+        for k in {0,n-1}: # tapping any plot changes that plot
+            b=sorted(T,key=lambda b:((b[2] if n>5 and 1 in (rows,cols) else -b[2]),b[0]))[k]
+            w2=field(['wheat']*n,cols,[C(b[0],b[2]),C(48,9),"'g","'o","'l",'enter']); assert crops_sent(w2)[-1]==['wheat']*k+[SEED('gold')]+['wheat']*(n-k-1),(rows,cols,k)
+    w=field(nine,3,[CHANGE]); apart(w,'crops')
+    code=real
+# inferium to iron, on a farm at work
+w=world([],net=NET,extra='gps=true'); go(w,['magic','inferium','1'],3000); assert planted(w,M+'inferium_crop')>60
+w.mail=lua.eval('{{crops="%s"}}'%SEED('iron')); go(w,['resume'],7000); assert planted(w,M+'iron_crop')>60,planted(w,M+'iron_crop')
+w=blank(); go(w,['farm','wheat','10x10'],5); assert lua.execute('return '+w.files['hive.state']).size==100
 print('ok')
