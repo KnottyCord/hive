@@ -335,13 +335,13 @@ local function on(side)
   if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { side = side, isWireless = function() return true end, open = function() end, transmit = function(to, _, m)
       if m ~= "PING" or not S.dock then return end
       local q = {}; inbox[coroutine.running()] = q
-      for _, h in ipairs(hears()) do q[#q + 1] = { "modem_message", side, to, to, { h[4], h[5], h[6] }, math.sqrt((h[1] - T.a) ^ 2 + (h[2] - T.b) ^ 2 + (h[3] - T.y) ^ 2) } end end } elseif u:find("chunk_controller") then return "chunky", {} elseif u:find("geo_scanner") then return "geo_scanner", { scan = function(r)
+      for _, h in ipairs(hears()) do q[#q + 1] = { "modem_message", side, to, to, { h[4], h[5], h[6] }, math.sqrt((h[1] - T.a) ^ 2 + (h[2] - T.b) ^ 2 + (h[3] - T.y) ^ 2) } end end } elseif u:find("chunk_controller") then return "chunky", {} elseif u:find("geo_scanner") then return "geo_scanner", S.oddscan or { scanBlocks = function(r)
       if clock < (S.rest or 0) then return nil, "scanBlocks is on cooldown" end
       S.rest, S.scans = clock + 2, (S.scans or 0) + 1
       local out, w = {}, DIR[S.turned or 0] -- the scanner knows east (x) and south (z), not where the turtle looks
       for a = -r, r do for b = -r, r do for y = -r, r do
         local v = get(T.a + a, T.b + b, T.y + y)
-        if v and (r < 2 or v.name:find("ore") or v.tags) then out[#out + 1] = { name = v.name, x = a * w[1] - b * w[2], y = y, z = a * w[2] + b * w[1], tags = v.tags and { "c:ores" } or {} } end
+        if v and (r < 2 or v.name:find("ore") or v.tags) then out[#out + 1] = { name = v.name, x = a * w[1] - b * w[2], y = y, z = a * w[2] + b * w[1], tags = v.tags and { ["c:ores"] = true } or {} } end
       end end end
       return out end }
     elseif u:find("crafting_table") then return "workbench", { craft = craft } else return nil end end
