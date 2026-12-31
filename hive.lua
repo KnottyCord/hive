@@ -20,7 +20,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 44 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 45 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -136,7 +136,7 @@ if job == "find" then
       local p, y = list[i], 4 + (i - first) * 3
       put(1, y, (i == at and ">" or " ") .. p.name, p.old > 60 and colors.red or colors.lime)
       if p.old > 60 then put(math.max(#p.name + 3, 13), y, ("silent %dmin"):format(p.old / 60), colors.red) end
-      put(3, y + 1, ("%d %d %d"):format(p.x, p.y, p.z))
+      put(3, y + 1, ("%d %d %d"):format(p.x, p.y, p.z) .. (p.away and " other dim" or ""))
       if me then put(3, y + 2, way(p.x + 0.5 - me[1], p.z + 0.5 - me[3]) .. (height(p) and ", " .. height(p) or ""), colors.lightBlue) end
     end
     put(1, h, "Enter: LOCATE   Q: quit", colors.lightGray)
@@ -293,6 +293,7 @@ if job == "base" then
     end
   end
   local crew, want, alerts, seen, buttons = {}, {}, {}, {}, {}
+  local away = {} -- turtles in another dimension: their messages arrive without a distance
   local runs, twins = {}, {} -- starts heard per ID: when an earlier one speaks again, two turtles share that ID
   local code = source()
   local version, updating, sentAt = fingerprint(code), false, {}
@@ -796,7 +797,7 @@ if job == "base" then
         local quiet = not c or os.clock() - c.at > 60
         u.put(2, y, (c and c.name or p.name):sub(1, 11), quiet and colors.red or colors.white)
         u.put(14, y, p and ((p.about and "~" or "") .. ("%d %d %d"):format(p.x, p.y, p.z)) or "unknown", p and colors.white or colors.lightGray)
-        if p and here then u.put(31, y, way(p.x - here[1], p.z - here[3]), colors.lightBlue) end
+        if p and here then u.put(31, y, p.away and "other" or way(p.x - here[1], p.z - here[3]), colors.lightBlue) end -- other dimension
         u.put(40, y, short(book.by[id] or 0), colors.yellow)
         if quiet then u.put(47, y, p and span((os.epoch("utc") - p.t) / 1000) or "gone", colors.red)
         elseif t and t.time > 0 then u.put(47, y, ("%d%%"):format(100 * t.busy / t.time), t.busy / t.time > 0.5 and colors.lime or colors.orange) end
@@ -1010,6 +1011,7 @@ if job == "base" then
   local function listener()
     while true do
       local ev, a, b, c, d, distance = os.pullEvent()
+      if ev == "modem_message" and type(d) == "table" and d.sProtocol == PROTO then away[c] = distance == nil end -- comes just before its rednet_message
       if ev == "modem_message" and here and b == GPS and d == "PING" and distance then
         peripheral.call(a, "transmit", c, GPS, here)
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.state then
@@ -1030,7 +1032,7 @@ if job == "base" then
         follow(a, b)
         if b.got then count(a, b.got) end
         if b.lava then countLava(b.lava) end
-        if b.pos and not twins[a] then book.where[a] = { name = b.name, x = b.pos.x, y = b.pos.y, z = b.pos.z, about = b.pos.about, t = os.epoch("utc") } end
+        if b.pos and not twins[a] then book.where[a] = { name = b.name, x = b.pos.x, y = b.pos.y, z = b.pos.z, about = b.pos.about, away = away[a] or nil, t = os.epoch("utc") } end
         if want[a] == b.order then want[a] = nil end
         if want[a] then rednet.send(a, { order = want[a] }, PROTO) end
         if b.ores and b.ores ~= oresOf(a) then rednet.send(a, { ores = oresOf(a) }, PROTO) end
@@ -1040,7 +1042,7 @@ if job == "base" then
           local crops = ores.farm[a] ~= b.crops and ores.farm[a] or nil
           if crops or (b.seeds or false) ~= (ores.seeds or false) then rednet.send(a, { crops = crops, seeds = ores.seeds or false }, PROTO) end
         end
-        if b.need and b.home then -- ask the tankers
+        if b.need and b.home and not away[a] then -- ask the tankers
           for id, c in pairs(crew) do
             if c.job == "tank" and id ~= a then rednet.send(id, { call = { id = a, name = b.name, x = b.home.x, y = b.home.y, z = b.home.z } }, PROTO) end
           end
@@ -1057,7 +1059,7 @@ if job == "base" then
         for n in pairs(b.seen or {}) do if not ores.seen[n] then ores.seen[n] = true; saveOres() end end
       elseif ev == "rednet_message" and c == PROTO and type(b) == "table" and b.ask == "where" then -- hive find
         local list = {}
-        for id, p in pairs(book.where) do list[#list + 1] = { id = id, name = p.name, x = p.x, y = p.y, z = p.z, old = (os.epoch("utc") - p.t) / 1000 } end
+        for id, p in pairs(book.where) do list[#list + 1] = { id = id, name = p.name, x = p.x, y = p.y, z = p.z, away = p.away, old = (os.epoch("utc") - p.t) / 1000 } end
         rednet.send(a, { where = list, code = type(b.build) == "number" and b.build < BUILD and code or nil }, PROTO)
       elseif typing and (ev == "char" or ev == "paste") then
         typing = (typing .. a):sub(1, 40); os.queueEvent("hive_draw")
