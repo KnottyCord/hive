@@ -69,6 +69,26 @@ local function at(d)
   local s = d == "back" and -1 or 1
   return T.a + s * DIR[T.h][1], T.b + s * DIR[T.h][2], T.y
 end
+-- GPS hosts: computers with a modem on top, started from a floppy disk
+local function real_place(a, b, y) local D, w = S.dock, DIR[S.turned or 0]; return D[1] + a * w[1] - b * w[2], D[2] + y, D[3] + a * w[2] + b * w[1] end
+S.hosts = S.hosts or {}
+local function boot(a, b, y)
+  local c = get(a, b, y); c.on = true; S.hosts[key(a, b, y)] = nil
+  local m = get(a, b, y + 1); if not (m and m.name:find("modem")) then return end
+  local code = c.startup
+  for _, o in ipairs({ { 0, 0, -1 }, { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 } }) do
+    local d = get(a + o[1], b + o[2], y + o[3]); if d and d.name == "computercraft:disk_drive" and d.inv[1] then code = S.files["disk/startup.lua"] end
+  end
+  if not code or S.dead then return end
+  local own = { delete = function() end, open = function(n) assert(n == "/startup.lua"); return { write = function(t) c.startup = t end, close = function() end } end }
+  assert(load(code, "=host", "t", { fs = own, os = { setComputerLabel = function() end }, shell = { run = function(line)
+    local x, h, z = line:match("^gps host (%-?%d+) (%-?%d+) (%-?%d+)$"); assert(x, line)
+    S.hosts[key(a, b, y)] = { a, b, y, tonumber(x), tonumber(h), tonumber(z), at = clock + 1 }
+  end } }))()
+end
+local function hears() local out = {}
+  for _, h in pairs(S.hosts) do if clock >= h.at then out[#out + 1] = h end end return out end
+local inbox = {}
 local function pause(t) coroutine.yield(clock + (t or 0.4)) end
 -- turtle
 local turtle = {}
@@ -76,6 +96,7 @@ local function goTo(d) return function()
   pause()
   if T.fuel < 1 then return false, "Out of fuel" end
   local a, b, y = at(d)
+  if S.limit and y > S.limit then return false, "Too high to move" end
   if not liquid(get(a, b, y)) then return false, "Movement obstructed" end
   T.a, T.b, T.y = a, b, y; T.fuel = T.fuel - 1; S.moves = (S.moves or 0) + 1
   return true
@@ -164,6 +185,9 @@ local function placer(d) return function()
   if v and not liquid(v) then return false end
   if n:find("torch") and not (under and not liquid(under)) then return false end
   local new = { name = n }
+  if n:find("^computercraft:computer") then new.state = { facing = ({ [0] = "east", "south", "west", "north" })[(T.h + (S.turned or 0) + 2) % 4] }
+  elseif n:find("modem") then if not (under and under.name:find("^computercraft:computer")) then err("modem beside a computer") end
+  elseif n == "computercraft:disk_drive" then new.inv, new.size = { limit = 1 }, 1 end
   if n:find("infusion_altar") then new.inv, new.size = { limit = 1 }, 2 elseif n:find("infusion_pedestal") then new.inv, new.size = { limit = 1 }, 1 end
   set(a, b, y, new); used(); return true
 end end
@@ -308,7 +332,10 @@ end
 local SIDE = { front = "forward", back = "back", top = "up", bottom = "down" }
 local function on(side)
   if side == "top" and S.wall then return "monitor", { getSize = function() return S.wall[1], S.wall[2] end, getTextScale = function() return 0.5 end, setTextScale = function() end } end
-  if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { isWireless = function() return true end, open = function() end, transmit = function() end } elseif u:find("chunk_controller") then return "chunky", {} elseif u:find("geo_scanner") then return "geo_scanner", { scan = function(r)
+  if side == "left" or side == "right" then local u = T[side]; if u then if u:find("modem") then return "modem", { isWireless = function() return true end, open = function() end, transmit = function(to, _, m)
+      if m ~= "PING" or not S.dock then return end
+      local q = {}; inbox[coroutine.running()] = q
+      for _, h in ipairs(hears()) do q[#q + 1] = { "modem_message", side, to, to, { h[4], h[5], h[6] }, math.sqrt((h[1] - T.a) ^ 2 + (h[2] - T.b) ^ 2 + (h[3] - T.y) ^ 2) } end end } elseif u:find("chunk_controller") then return "chunky", {} elseif u:find("geo_scanner") then return "geo_scanner", { scan = function(r)
       if clock < (S.rest or 0) then return nil, "scanBlocks is on cooldown" end
       S.rest, S.scans = clock + 2, (S.scans or 0) + 1
       local out, w = {}, DIR[S.turned or 0] -- the scanner knows east (x) and south (z), not where the turtle looks
@@ -323,6 +350,8 @@ local function on(side)
   local B = S.bridge
   if B and a == B[1] and b == B[2] and y == B[3] and not S.offline then return "rs_bridge", bridge end
   local v = get(a, b, y)
+  if v and v.name:find("^computercraft:computer") then local go = function() boot(a, b, y) end return "computer", { turnOn = go, reboot = go, isOn = function() return v.on == true end } end
+  if v and v.name == "computercraft:disk_drive" then return "drive", { isDiskPresent = function() return v.inv[1] ~= nil end, getMountPath = function() return v.inv[1] and "disk" end } end
   if v and v.lava then return "fluid_storage", {} end
   if v and v.inv then return "inventory", { list = function() pause(0.05); local o = {}; for s = 1, v.size do if v.inv[s] then o[s] = { name = v.inv[s].name, count = v.inv[s].count } end end return o end, size = function() return v.size end } end
 end
@@ -372,12 +401,18 @@ local env; env = { turtle = turtle, peripheral = peripheral, redstone = redstone
   textutils = { serialize = ser, unserialize = function(s) local f = load("return " .. s, "=u", "t", {}); return f and f() end },
   sleep = function(t) pause(math.max(0.05, t or 0)) end,
   print = function(s) S.log[#S.log + 1] = ("%7.0f %s"):format(clock, tostring(s)); if S.verbose then real.print(S.log[#S.log]) end end,
-  gps = { locate = function() pause(0.1); if S.gps then return T.a, T.y + (S.mining or 70), T.b end end }, http = { get = function() pause(0.2); return S.web and { readAll = function() return S.web end, close = function() end } end },
+  gps = { locate = function() pause(0.1)
+    if S.dock then
+      local l = hears(); if #l < 4 or not S.open then return end
+      for _, h in ipairs(l) do local x, y, z = real_place(h[1], h[2], h[3]); if x ~= h[4] or y ~= h[5] or z ~= h[6] then err("a GPS host with a wrong position") end end
+      return real_place(T.a, T.b, T.y)
+    end
+    if S.gps then return T.a, T.y + (S.mining or 70), T.b end end }, http = { get = function() pause(0.2); return S.web and { readAll = function() return S.web end, close = function() end } end },
   rednet = { open = function() S.open = true end, isOpen = function() return S.open == true end, broadcast = function(m) S.last = m; S.casts = (S.casts or 0) + 1 end, send = function(to, m) S.sent = S.sent or {}; S.sent[#S.sent + 1] = { to, m } end, host = function() end,
     receive = function(_, t) if S.open and S.mail[1] then local m = table.remove(S.mail, 1); pause(0.05); return 1, m end pause(t) end },
   os = { clock = function() return clock end, epoch = function() return clock * 1000 end, getComputerID = function() return 7 end, getComputerLabel = function() return S.label end, setComputerLabel = function(l) S.label = l end,
     queueEvent = function() end, time = function() return 0 end, day = function() return 1 end, startTimer = function() return 0 end, date = function() return "12:00" end,
-    pullEvent = function() local me = coroutine.running(); S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
+    pullEvent = function() local me = coroutine.running(); if inbox[me] and inbox[me][1] then return table.unpack(table.remove(inbox[me], 1), 1, 6) end S.read = S.read or {}; local k = (S.read[me] or 0) + 1; local e = S.events and S.events[k]; if e then S.read[me] = k; pause(0.05); return table.unpack(e, 1, 6) end pause(1); return "timer", 0 end, reboot = function() S.rebooted = true; pause(1e9) end },
   shell = { getRunningProgram = function() return "hive.lua" end, run = function() return true end },
   keys = setmetatable({}, { __index = function(_, k) return k end }), window = { create = function() local x, y = 1, 1; S.screen, S.ink, S.ground = {}, {}, {} -- the screen drawn last
     local function put(t) local old = S.screen[y] or ""; old = old .. (" "):rep(x - 1 - #old); S.screen[y] = old:sub(1, x - 1) .. t .. old:sub(x + #t); x = x + #t end
