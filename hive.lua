@@ -10,6 +10,9 @@
 --   any turtle with an RS Bridge (Advanced Peripherals, on your Refined Storage) UNDER its dock empties its chest into
 --                        the storage, and orders or crafts what it needs. Miners need the shaft below them: put the
 --                        bridge on their pickaxe side instead, there it orders but does not craft
+--                        Such a turtle fuels itself from the storage (lava buckets first) and never calls the tanker. For lava
+--                        kept as a FLUID in the storage, put a fluid tank ON TOP of the dock instead of the fuel chest
+--                        SETUP has a switch: REFINED STORAGE OFF makes every turtle use its chests and the tanker again
 --   hive ranch animal [size] [keep]  breeds cow, sheep, pig, chicken or goat in a fenced pen (5x5), keeps 8 adults
 --   hive tank            brings lava or coal from the chest behind it to every turtle that runs low (needs the GPS);
 --                        a diamond pickaxe lets it cut leaves in its way, it never digs anything else;
@@ -26,7 +29,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 46 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 47 -- raise with every release: only higher builds are fetched automatically
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -919,6 +922,14 @@ if job == "base" then
       updating, sentAt, batch, doneAt = true, {}, {}, nil
       for id, c in pairs(crew) do if c.version and c.version ~= version then batch[id] = true end end
     end }, { ores.mute and "SOUND: OFF" or "SOUND: ON", ores.mute and colors.gray or colors.green, function() ores.mute = not ores.mute; saveOres() end } })
+    local linked, alone = 0, {}
+    for _, id in ipairs(sorted()) do
+      local c = crew[id]
+      if c.linked then linked = linked + 1 elseif c.job ~= "tank" then alone[#alone + 1] = c.name end
+    end
+    u.big(2, 17, w - 2, 0, ores.storage == false and "REFINED STORAGE: OFF, using chests and the tanker"
+      or "REFINED STORAGE: ON" .. (alone[1] and ", no bridge at " .. table.concat(alone, ", ") or linked > 0 and ", no tanker needed" or ""),
+      ores.storage == false and colors.gray or colors.green, function() ores.storage = ores.storage == false; saveOres() end)
     u.put(2, 18, "Automatic updates: " .. (fs.exists("hive.url") and "on" or "off") .. "   GPS: " .. (here and ("%d %d %d"):format(here[1], here[2], here[3]) or "not found"), colors.lightGray)
     local env = peripheral.find("environment_detector")
     if env then
@@ -1043,6 +1054,7 @@ if job == "base" then
         if want[a] == b.order then want[a] = nil end
         if want[a] then rednet.send(a, { order = want[a] }, PROTO) end
         if b.ores and b.ores ~= oresOf(a) then rednet.send(a, { ores = oresOf(a) }, PROTO) end
+        if b.storage ~= nil and b.storage ~= (ores.storage ~= false) then rednet.send(a, { storage = ores.storage ~= false }, PROTO) end
         if b.wood and b.wood ~= ores.wood then rednet.send(a, { wood = ores.wood }, PROTO) end
         if b.crops then
           if not b.boss or #words(ores.farm[a] or "") ~= #words(b.crops) then ores.farm[a] = nil end -- the job was typed in again
@@ -1726,6 +1738,7 @@ local function lacks(what) if not store.quiet then store.short[what] = true end 
 local function over() return st.order == "home" or pending end
 function store.find()
   if st.a ~= 0 or st.b ~= 0 or st.y ~= 0 then return nil end
+  if st.storage == false and held ~= "crafting_table" then return nil end -- switched off on the wall; but first get the pickaxe back
   return peripheral.find("rs_bridge") or peripheral.find("me_bridge")
 end
 function store.ask(what, ...) -- nil when the network is off, or a reason comes back
@@ -1909,11 +1922,27 @@ end
 function store.collect(side) -- the storage chest behind the dock is emptied into the network
   if store.find() and peripheral.hasType(side, "inventory") then store.ask("importItem", side, {}) end
 end
-function store.refuel(side) -- fill the fuel chest up, or take some on board
+local function fuelChest() -- on top; a fluid tank there may call itself an inventory too
+  return peripheral.hasType("top", "inventory") and not peripheral.hasType("top", "fluid_storage") and not pcall(peripheral.call, "top", "getStored")
+end
+function store.refuel(side, goal) -- fill the fuel chest up, or take some on board until we have goal
   if not store.find() then return end
-  local chest = peripheral.hasType(side, "inventory")
-  if chest and select(2, contents(side)) >= 2500 or not chest and fuel() >= 4000 then return end
-  for _, name in ipairs({ "minecraft:charcoal", "minecraft:coal", "minecraft:coal_block", "minecraft:lava_bucket" }) do
+  goal = goal or 4000
+  local chest = side == "back" or fuelChest()
+  if chest and select(2, contents(side)) >= 2500 or not chest and fuel() >= goal then return end
+  if not chest and turtle.detectUp() then -- a tank: the network pours its lava in, we take it out by the bucket
+    local BUCKET, LAVA = "minecraft:bucket", "minecraft:lava_bucket"
+    if count(BUCKET) == 0 then store.take(BUCKET, 1) end
+    while fuel() < goal and count(BUCKET) > 0 and not pending do
+      store.ask("exportFluid", side, { name = "minecraft:lava", amount = 1000 })
+      local had = count(LAVA)
+      each(function(n) if n == BUCKET and count(LAVA) == had then turtle.placeUp() end end)
+      if count(LAVA) == had then break end
+      each(function(n) if n == LAVA then turtle.refuel() end end)
+    end
+    if fuel() >= goal then return end
+  end
+  for _, name in ipairs({ "minecraft:lava_bucket", "minecraft:charcoal", "minecraft:coal", "minecraft:coal_block" }) do
     local item, got = store.stock(name)
     local n = name:find("lava") and math.min(got, 4) or math.min(got - RAW, name:find("block") and 8 or 64)
     if item and n > 0 then
@@ -2007,13 +2036,13 @@ end
 local function measure() -- for the wall: only possible while we stand on the dock
   if st.a ~= 0 or st.b ~= 0 or st.y ~= 0 or st.h ~= 0 or st.op then return end
   if peripheral.hasType("back", "inventory") then st.box = contents("back") end
-  if st.job ~= "tank" then st.top = peripheral.hasType("top", "inventory") and select(2, contents("top")) or 0 end
+  if st.job ~= "tank" then st.top = fuelChest() and select(2, contents("top")) or 0 end
 end
 local function reach() -- steps to the far end of the work
   return st.job == "mine" and st.length + st.size + math.abs(st.shift) + 130 or st.job == "farm" and 45 * st.size + 60 or st.job == "ranch" and 7 * st.size * st.size + 60 or 0
 end
 local function hungry() -- should a tanker come by?
-  if st.job == "tank" or fuel() == math.huge then return false end
+  if st.job == "tank" or st.linked or fuel() == math.huge then return false end -- linked: it fuels itself from the storage
   return fuel() + (st.top or 0) < (st.job == "tree" and 1000 or 1500 + 2 * reach())
 end
 local function waitForChest() -- facing it
@@ -2095,7 +2124,9 @@ local function emptyBucket()
 end
 local function canHunt() return st.job == "mine" and st.y0 and not st.all and not st.dry and turtle.getFuelLimit() ~= "unlimited" end
 local function service() -- at the dock: unload and refuel
-  if store.find() then store.unbench(); store.refuel(st.job == "tank" and "back" or "top") end
+  if store.find() then store.unbench() end
+  st.linked = store.find() ~= nil or nil
+  store.refuel(st.job == "tank" and "back" or "top", 2000 + 2 * reach())
   if st.job == "tank" then loadTank(); return measure() end
   store.collect("back")
   local far = reach()
@@ -2107,7 +2138,7 @@ local function service() -- at the dock: unload and refuel
     if emptyBucket() then MIN = 700 end -- enough to go down and look for lava
   end
   local GOAL = MIN + 1000
-  local function hasTop() return peripheral.hasType("top", "inventory") end
+  local hasTop = fuelChest
   if st.out and st.job == "mine" and hasTop() then -- mined coal goes on top, so count it here
     each(function(n)
       if isFuel(n) then local k = n:gsub("^.*:", ""):gsub("_", " "); st.got[k] = (st.got[k] or 0) + turtle.getItemCount() end
@@ -2139,7 +2170,7 @@ local function service() -- at the dock: unload and refuel
       extra[#extra + 1] = turtle.getSelectedSlot(); return -- two stacks in the chest are plenty
     end
     if st.job == "mine" and not keptBuckets and n == "minecraft:bucket" then keptBuckets = true; return end -- to scoop lava with
-    if n == "minecraft:bucket" and st.tanker and hasTop() and turtle.dropUp() then return end -- the tanker takes it from there
+    if n == "minecraft:bucket" and st.tanker and not st.linked and hasTop() and turtle.dropUp() then return end -- the tanker takes it from there
     if st.job == "tree" and not keptBlocks and roofBlock(n) then keptBlocks = true; return end
     if st.job == "tree" and not keptLogs and fuel() < 1500 and n:find("_log$") then keptLogs = true; return end -- spare fuel, only when it runs low
     local had = turtle.getItemCount()
@@ -2163,7 +2194,7 @@ local function service() -- at the dock: unload and refuel
   end
   if store.find() then store.collect("back"); store.restock() end
   while fuel() < MIN and not pending do
-    store.refuel("top")
+    store.refuel("top", GOAL)
     if hasTop() then turtle.suckUp() end
     burn(GOAL, st.job == "tree")
     if fuel() < MIN then burnAny(GOAL) end
@@ -2173,7 +2204,7 @@ local function service() -- at the dock: unload and refuel
     local first = st.job == "mine" or st.job == "farm" -- it keeps one stack of buckets
     each(function(n)
       if n == "minecraft:bucket" and first then first = false; return end
-      if isFuel(n) or n == "minecraft:bucket" and st.tanker then turtle.dropUp() end
+      if isFuel(n) or n == "minecraft:bucket" and st.tanker and not st.linked then turtle.dropUp() end
     end)
   end
   measure()
@@ -3067,13 +3098,14 @@ local function handle(from, m)
   local isOrder = m.order == "go" or m.order == "home"
   local crops = st.job == "farm" and type(m.crops) == "string" and #words(m.crops) == st.size and m.crops
   local call = type(m.call) == "table" and m.call
-  if not (isOrder or crops or call or type(m.seeds) == "boolean" or type(m.ores) == "string" or type(m.wood) == "string" or type(m.code) == "string") then return end
+  if not (isOrder or crops or call or type(m.seeds) == "boolean" or type(m.storage) == "boolean" or type(m.ores) == "string" or type(m.wood) == "string" or type(m.code) == "string") then return end
   if not st.base then st.base = from end
   if st.base ~= from then return end
   if type(m.ores) == "string" then st.ores = m.ores end
   if type(m.wood) == "string" then st.wood = m.wood end
   if crops and crops ~= st.crops then st.crops, st.full, st.grow, st.fresh = crops, false, nil, true end -- fresh: start the next round now
   if type(m.seeds) == "boolean" then st.seeds = m.seeds end
+  if type(m.storage) == "boolean" then st.storage = m.storage; if not m.storage then st.linked = nil end end
   if call and st.job == "tank" and type(call.x) == "number" and type(call.y) == "number" and type(call.z) == "number" and call.id then
     if st.home and math.abs(call.x - st.home.x) + math.abs(call.z - st.home.z) > 500 then return end -- in another dimension, or too far to fly
     calls[call.id] = { id = call.id, name = tostring(call.name), x = call.x, y = call.y, z = call.z, at = os.clock() }
@@ -3124,7 +3156,7 @@ local function radio()
       rednet.broadcast({ run = RUN, pos = pos, name = os.getComputerLabel(), state = state .. where, version = version, order = st.order,
         fuel = f == math.huge and 2000 or f, finds = st.finds, got = st.got, lava = st.lava,
         ores = st.job == "mine" and st.ores or nil, seen = st.seen, y0 = st.y0, depth = st.depth,
-        job = st.job, box = st.box, need = hungry() or nil, home = st.home,
+        job = st.job, box = st.box, need = hungry() or nil, storage = st.storage ~= false, linked = st.linked, home = st.home,
         crops = st.crops, grow = st.grow, pond = st.job == "farm" and (st.pond and "endless" or st.leak or count("minecraft:water_bucket") .. " of 2 buckets") or nil, cols = st.plots and st.plots[2], seeds = st.job == "farm" and st.seeds ~= false or nil,
         wood = st.job == "tree" and st.wood or nil, boss = st.base, refused = refused }, PROTO)
       local stop = os.clock() + 2
