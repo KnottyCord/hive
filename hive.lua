@@ -32,7 +32,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 51 -- raise with every release: only higher builds are fetched automatically
+local BUILD = 51 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -73,10 +73,10 @@ local JUNK = {}
 for n in ("cobblestone cobbled_deepslate stone deepslate dirt grass_block gravel tuff granite diorite andesite netherrack sand sandstone calcite end_stone blackstone basalt"):gmatch("%S+") do
   JUNK["minecraft:" .. n] = true
 end
-local RARE = { allthemodium = true, vibranium = true, unobtainium = true }
 -- A computer cannot ask Minecraft for its block list, so names are checked against the known ATM10
 -- ores plus every ore the miners have really seen in this world.
 local function checkOre(text, seen) -- returns "ok", "unknown" or "bad", a message, and name, low, high
+  local RARE = { allthemodium = true, vibranium = true, unobtainium = true }
   local name, lo, hi = text:match("^%s*(.-)%s+(-?%d+)%s+(-?%d+)%s*$")
   name = normal((name or text):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", "_"))
   if #name < 3 or not name:match("^[%w_%.%-]+$") then return "bad", "Type an ore name, like tin" end
@@ -563,8 +563,14 @@ if job == "base" then
       if fn then mine[#mine + 1] = { x, x + bw - 1, math.floor((from - 1) / 3) + 1, math.floor((to - 1) / 3) + 1, fn } end
     end
     function u.row(y, pad, list) -- buttons sharing the full width: { text, color, action, text color }
-      local bw = math.floor((w - 1) / #list) - 1
-      for i, b in ipairs(list) do u.big(2 + (i - 1) * (bw + 1), y, bw, pad, b[1], b[2], b[3], b[4]) end
+      local space, bw = 2 -- columns between two buttons, 1 when the texts would not fit
+      repeat
+        bw = math.floor((w - 2 + space) / #list) - space
+        local fits = space == 1
+        if not fits then fits = true; for _, b in ipairs(list) do if #b[1] > bw then fits = false end end end
+        if not fits then space = 1 end
+      until fits
+      for i, b in ipairs(list) do u.big(2 + (i - 1) * (bw + space), y, bw, pad, b[1], b[2], b[3], b[4]) end
     end
     function u.bar(x, y, bw, frac, color, text, pad) -- the text sits on the bar
       pad = pad or 0
@@ -637,11 +643,11 @@ if job == "base" then
   local function drawTurtles(name, screen)
     local u = page(name, screen, "TURTLES")
     local w, h, ids = u.w, u.h, sorted()
-    local room = h - 9 -- rows between the first and the last line of text
-    local fit = math.floor(room / 2) + 1
+    local room = h - 10 -- rows between the first and the last line of text
+    local fit = math.floor(room / 3) + 1 -- three rows each, so that the buttons do not touch
     local at, max = u.list(#ids, fit, 6, h - 3)
-    local gap = max == 0 and #ids > 1 and math.max(2, math.min(4, math.floor(room / (#ids - 1)))) or 2
-    local pad = gap - 1
+    local gap = max == 0 and #ids > 1 and math.max(3, math.min(4, math.floor(room / (#ids - 1)))) or 3
+    local pad = gap - 2
     local sx, fx, bx = 14, w - 17, w - 9
     local cx = w >= 70 and fx - 9 or nil -- room for a column with the chests
     if u.free then
@@ -691,16 +697,15 @@ if job == "base" then
         function() order(id, go and "home" or "go") end, not go and not odd and colors.black or colors.white)
     end
     -- under the outer columns, so that they never touch the last progress bar
-    local fpad = gap == 2 and 1 or 2
-    u.big(2, h - 1, 11, fpad, "ALL GO", colors.green, function() for id in pairs(crew) do order(id, "go") end end)
-    u.big(fx, h - 1, w - fx, fpad, "ALL HOME", colors.red, function() for id in pairs(crew) do order(id, "home") end end)
+    u.big(2, h - 1, 11, 2, "ALL GO", colors.green, function() for id in pairs(crew) do order(id, "go") end end)
+    u.big(fx, h - 1, w - fx, 2, "ALL HOME", colors.red, function() for id in pairs(crew) do order(id, "home") end end)
     if max > 0 then
       local function arrow(x, char, from, to, top) -- red when a turtle out of sight in that direction needs help
         local color = from > to and colors.gray or colors.blue
         for i = from, to do if crew[ids[i]].state:sub(1, 1) == "!" then color = colors.red end end
-        for y = h - 1, h do u.big(x, y, 5, 0, y < h and char or "", color, function() roll.to(name, top) end) end -- two rows, clear of the last progress bar
+        for y = h - 1, h do u.big(x, y, 4, 0, y < h and char or "", color, function() roll.to(name, top) end) end -- two rows, clear of the last progress bar
       end
-      arrow(sx, "\30", 1, at, at - fit + 1)
+      arrow(sx + 1, "\30", 1, at, at - fit + 1)
       arrow(fx - 6, "\31", at + fit + 1, #ids, at + fit - 1)
       local text = ("%d-%d/%d"):format(at + 1, at + fit, #ids)
       u.put(sx + 5 + math.floor((fx - sx - 11 - #text) / 2), h - 1, text, colors.lightBlue)
@@ -750,6 +755,15 @@ if job == "base" then
     for _, id in ipairs(miners()) do
       tabs[#tabs + 1] = { (crew[id].name:gsub("^Miner%-", "#")), picked == id and colors.blue or colors.gray, function() picked = id end }
     end
+    local longest = 0
+    for _, b in ipairs(tabs) do longest = math.max(longest, #b[1]) end
+    if math.floor((w - 1) / #tabs) - 1 < longest then -- too many miners for a button each: step through them
+      local ids, at = miners(), 0
+      for i, id in ipairs(ids) do if id == picked then at = i end end
+      tabs = { tabs[1], { "\17", colors.blue, function() picked = ids[(at < 1 and #ids or at - 1)] end },
+        { picked and crew[picked].name or #ids .. " MINERS", picked and colors.blue or colors.gray, function() picked = ids[math.max(1, at)] end },
+        { "\16", colors.blue, function() picked = ids[at % #ids + 1] end } }
+    end
     if u.free then u.put(2, 4, ("Choosing for: " .. (picked and crew[picked].name or "ALL MINERS")):sub(1, w - 16), colors.orange) end
     u.row(6, 2, tabs)
     local columns, used, high, most = {}, {}, {}, 1
@@ -766,15 +780,15 @@ if job == "base" then
     end
     local top, bottom = 9, h - 4 -- rows for the ore buttons
     local gap = 1
-    for g = 4, 2, -1 do if math.floor((bottom - top - 2) / g) + 1 >= most then gap = g; break end end
+    for g = 4, 2, -1 do if math.floor((bottom - top - (g > 2 and 2 or 0)) / g) + 1 >= most then gap = g; break end end
     local cw = math.floor((w - 1) / #ZONES) - 1
     for i, z in ipairs(ZONES) do -- one column per height, highest on the left
       local x, col = 2 + (i - 1) * (cw + 1), columns[i]
       u.put(x, 8, (z[2] .. (col.low and " Y" .. (col.low == col.high and col.low or col.high .. "/" .. col.low) or "")):sub(1, cw), colors.orange)
       for k, o in ipairs(col) do -- + or - so it also reads on a gray monitor
-        local y, on = (gap > 1 and top + 1 or top) + (k - 1) * gap, has(now, o)
+        local y, on = (gap > 2 and top + 1 or top) + (k - 1) * gap, has(now, o)
         if y <= bottom then
-          u.big(x, y, cw, gap - 1, (on and "+" or "-") .. label(o), on and (k % 2 == 1 and colors.green or colors.lime) or (k % 2 == 1 and colors.gray or colors.lightGray),
+          u.big(x, y, cw, math.max(0, gap - 2), (on and "+" or "-") .. label(o), on and (k % 2 == 1 and colors.green or colors.lime) or (k % 2 == 1 and colors.gray or colors.lightGray),
             function() toggle(o) end, k % 2 == 0 and colors.black or colors.white)
         end
       end
@@ -832,13 +846,15 @@ if job == "base" then
       table.sort(pools, function(p, q) if p.far ~= q.far then return p.far < q.far end return p.l.n > q.l.n end)
       u.put(2, 8, "X      Y     Z", colors.orange); u.put(22, 8, "SEEN", colors.orange); u.put(29, 8, here and "FROM HERE" or "", colors.orange); u.put(w - 6, 8, "HIDE", colors.orange)
       if not pools[1] then u.put(2, 10, "No lava found yet. Miners mark it as they pass", colors.lightGray) end
-      for i = 1, math.min(#pools, h - 8) do
-        local l, y = pools[i].l, 8 + i
+      local fit = math.floor((h - 7) / 2) -- every other row, so that the buttons do not touch
+      local at = u.list(#pools, fit, 9, h)
+      for i = at + 1, math.min(#pools, at + fit) do
+        local l, y = pools[i].l, 7 + 2 * (i - at)
         u.put(2, y, ("%-6d %-5d %d"):format(l.x, l.y, l.z)); u.put(22, y, short(l.n), colors.orange)
         if here then
           u.put(29, y, way(l.x - here[1], l.z - here[3]), colors.lightBlue)
         end
-        u.big(w - 6, y, 6, 0, "x", i % 2 == 1 and colors.red or colors.brown, function() l.gone = true end)
+        u.big(w - 6, y, 5, 0, "x", i % 2 == 1 and colors.red or colors.brown, function() l.gone = true end)
       end
     elseif part == "STORAGE" then
       if not store then
@@ -918,20 +934,22 @@ if job == "base" then
     if u.free then u.put(2, 4, (c.name .. ": " .. (c.state:gsub("^! ", ""))):sub(1, w - 15), c.state:sub(1, 1) == "!" and colors.red or colors.lime) end
     local cols = c.cols and c.cols > 1 and c.cols or math.min(5, #now)
     local rows = math.ceil(#now / cols)
-    local gap = math.max(1, math.min(3, math.floor((h - 13) / rows)))
+    local gap = 1
+    for g = 3, 2, -1 do if 6 + (rows - 1) * g + g - 2 <= h - 7 then gap = g; break end end
     local bw = math.floor((w - 1) / cols) - 1
     for p = 1, #now do
       local x, y = 2 + (p - 1) % cols * (bw + 1), 6 + math.floor((p - 1) / cols) * gap
       local g, crop = grow[p], (now[p]:gsub("^.*:", ""))
       local text = now[p] ~= wanted[p] and "> " .. wanted[p] or g and crop:sub(1, bw - 5) .. (" %d%%"):format(g) or crop
       local shade = now[p] ~= wanted[p] and colors.purple or not g and colors.gray or g >= 75 and colors.green or g >= 35 and colors.orange or colors.brown
-      u.big(x, y, bw, gap - 1, text, plotAt == p and colors.white or shade, function() plotAt = plotAt ~= p and p or nil end, plotAt == p and colors.black or colors.white)
+      u.big(x, y, bw, math.max(0, gap - 2), text, plotAt == p and colors.white or shade, function() plotAt = plotAt ~= p and p or nil end, plotAt == p and colors.black or colors.white)
     end
     local old = c.version and c.version ~= version
-    if 6 + rows * gap <= h - 7 then
-      u.put(2, h - 7, old and "This turtle still runs an old version" or "WATER: " .. (c.pond or "?"):sub(1, w - 10), (old or c.pond ~= "endless") and colors.orange or colors.lightBlue)
-    end
-    u.put(2, h - 6, plotAt and ("PLOT %d GROWS:"):format(plotAt) or "EVERY PLOT GROWS (tap one to change only that):", colors.orange)
+    local dry = old or c.pond ~= "endless"
+    local water = old and "This turtle still runs an old version" or "WATER: " .. (c.pond or "?"):sub(1, w - 10)
+    local above = 6 + (rows - 1) * gap + gap - 2 < h - 7 -- is there a row left for it?
+    if above then u.put(2, h - 7, water, dry and colors.orange or colors.lightBlue) end
+    u.put(2, h - 6, plotAt and ("PLOT %d GROWS:"):format(plotAt) or dry and not above and water or "EVERY PLOT GROWS (tap one to change only that):", colors.orange)
     local list = {}
     for i, crop in ipairs({ "wheat", "carrot", "potato", "beetroot", "melon", "pumpkin" }) do
       local on = true
@@ -979,13 +997,13 @@ if job == "base" then
       local on = has(ores.wood, k)
       wood[i] = { (on and "+" or "-") .. k, on and colors.green or colors.gray, function() toggleWood(k) end }
     end
-    u.put(2, 5, "LUMBER brings logs, and:", colors.orange); u.row(7, 2, wood)
+    u.put(2, 5, "LUMBER brings logs, and:", colors.orange); u.row(7, 1, wood)
     for i = 1, #TABS - 1 do
       walls[i] = { TABS[i], view.wall == TABS[i] and colors.blue or colors.gray, function() view.wall, ores.wall = TABS[i], TABS[i]; saveOres() end }
     end
-    u.put(2, 9, "THE WALL shows:", colors.orange); u.row(11, 2, walls)
+    u.put(2, 9, "THE WALL shows:", colors.orange); u.row(11, 1, walls)
     local old = outdated()
-    u.row(15, 3, { { old == 0 and "UP TO DATE" or updating and "UPDATING..." or ("UPDATE %d TURTLES"):format(old), old > 0 and colors.orange or colors.gray, function()
+    u.row(14, 1, { { old == 0 and "UP TO DATE" or updating and "UPDATING..." or ("UPDATE %d TURTLES"):format(old), old > 0 and colors.orange or colors.gray, function()
       if old == 0 or updating then return end
       updating, sentAt, batch, doneAt = true, {}, {}, nil
       for id, c in pairs(crew) do if c.version and c.version ~= version then batch[id] = true end end
@@ -995,17 +1013,17 @@ if job == "base" then
       local c = crew[id]
       if c.linked then linked = linked + 1 elseif c.job ~= "tank" and c.job ~= "none" then alone[#alone + 1] = c.name end
     end
-    u.big(2, 17, w - 2, 0, ores.storage == false and "REFINED STORAGE: OFF, using chests and the tanker"
+    u.big(2, 17, w - 2, 1, ores.storage == false and "REFINED STORAGE: OFF, using chests and the tanker"
       or "REFINED STORAGE: ON" .. (alone[1] and ", no bridge at " .. table.concat(alone, ", ") or linked > 0 and ", no tanker needed" or ""),
       ores.storage == false and colors.gray or colors.green, function() ores.storage = ores.storage == false; forAll("storage"); saveOres() end)
-    u.put(2, 18, "Automatic updates: " .. (fs.exists("hive.url") and "on" or "off") .. "   GPS: " .. (here and ("%d %d %d"):format(here[1], here[2], here[3]) or "not found"), colors.lightGray)
+    u.put(2, 19, "Automatic updates: " .. (fs.exists("hive.url") and "on" or "off") .. "   GPS: " .. (here and ("%d %d %d"):format(here[1], here[2], here[3]) or "not found"), colors.lightGray)
     local env = peripheral.find("environment_detector")
     if env then
       local ok, line = pcall(function()
         return (env.isThunder() and "Thunder" or env.isRaining() and "Rain" or "Clear") .. ", " .. env.getMoonName() .. ", "
           .. env.getBiome():gsub("^.*:", "") .. (env.isSlimeChunk() and ", slime chunk" or "")
       end)
-      if ok then u.put(2, 19, line:sub(1, w - 2), colors.lightBlue) end
+      if ok and u.free then u.put(2, 4, line:sub(1, w - 17), colors.lightBlue) end
     end
     u.show()
   end
@@ -1027,19 +1045,19 @@ if job == "base" then
     table.sort(list)
     local x, y = 2, 8
     for i, n in ipairs(list) do
-      if x + #n + 2 > w then x, y = 2, y + 1 end
-      if y > h - 5 then break end
+      if x + #n + 2 > w then x, y = 2, y + 2 end
+      if y > h - (ores.custom[1] and 6 or 4) then break end
       u.big(x, y, #n + 2, 0, n, i % 2 == 1 and colors.gray or colors.blue, function() typing, sure = n, nil end)
-      x = x + #n + 2
+      x = x + #n + 3
     end
     if ores.custom[1] then
-      u.put(2, h - 3, "Click to remove:", colors.orange)
+      u.put(2, h - 4, "Click to remove:", colors.orange)
       x = 19
       for i, word in ipairs(ores.custom) do
         local n = label(word)
         if x + #n + 2 > w then break end
-        u.big(x, h - 3, #n + 2, 0, n, i % 2 == 1 and colors.red or colors.magenta, function() drop(n) end)
-        x = x + #n + 2
+        u.big(x, h - 4, #n + 2, 0, n, i % 2 == 1 and colors.red or colors.magenta, function() drop(n) end)
+        x = x + #n + 3
       end
     end
     u.row(h - 1, 2, { { "ADD IT", verdict == "bad" and colors.gray or colors.green, submit }, { "CANCEL", colors.red, function() typing, sure = nil, nil end } })
@@ -1291,15 +1309,15 @@ if job ~= "tree" and job ~= "mine" and job ~= "farm" and job ~= "ranch" and job 
 end
 if not turtle then error("This job needs a turtle", 0) end
 -- From here on the screen belongs to panel(). Problems are remembered for it, also over a restart.
-local trouble = {}
+local ui = { trouble = {} } -- stuck: waiting for a person after an error; redock: somebody put us back on the dock
 if fs.exists("hive.log") then
-  local f = fs.open("hive.log", "r"); trouble = textutils.unserialize(f.readAll()) or {}; f.close()
+  local f = fs.open("hive.log", "r"); ui.trouble = textutils.unserialize(f.readAll()) or {}; f.close()
 end
-local function complain(text)
+function ui.complain(text)
   local n = 1
-  for i, p in ipairs(trouble) do if p.text == text then n = p.n + 1; table.remove(trouble, i); break end end
-  table.insert(trouble, 1, { at = os.date("%H:%M"), text = text, n = n }); trouble[21] = nil
-  local f = fs.open("hive.log", "w"); f.write(textutils.serialize(trouble)); f.close()
+  for i, p in ipairs(ui.trouble) do if p.text == text then n = p.n + 1; table.remove(ui.trouble, i); break end end
+  table.insert(ui.trouble, 1, { at = os.date("%H:%M"), text = text, n = n }); ui.trouble[21] = nil
+  local f = fs.open("hive.log", "w"); f.write(textutils.serialize(ui.trouble)); f.close()
 end
 
 ---------------------------------------------------------------- MYSTICAL AGRICULTURE AND THE STORAGE NETWORK
@@ -1360,6 +1378,383 @@ end
 local function farmlandOf(m) -- essence worth putting on the soil: +10% harvest up to tier 4; inferium itself just gives more on better soil
   local tier = m.name == "inferium" and 3 or m.tier
   return tier <= 4 and tier or nil
+end
+
+---------------------------------------------------------------- THE TURTLE'S OWN SCREEN
+-- 39 x 13 characters on every turtle. Normal ones only get keys, so everything works with arrows, Enter and Backspace;
+-- advanced ones may click too. A page is a function that lists its rows afresh for every drawing.
+-- It stands up here because the game allows 200 local variables in use at once, enclosing functions included: from here
+-- few are in reach. What it needs from the turtle comes in through ui.
+local function panel()
+  local st, fuel, save, store = ui.st, ui.fuel, ui.save, ui.store
+  local real = term.current()
+  local w, h = real.getSize()
+  local t = window.create(real, 1, 1, w, h, false) -- drawn hidden, so it does not flicker
+  local stack, clicks = {}, {}
+  local function open(build) stack[#stack + 1] = { build = build, at = 1, top = 1, text = "" } end
+  local function close() if stack[2] then stack[#stack] = nil end end
+  local function home() while stack[2] do stack[#stack] = nil end stack[1].at = 1 end
+  local function put(x, y, text, fg, bg)
+    t.setCursorPos(x, y); t.setTextColor(fg or colors.white); t.setBackgroundColor(bg or colors.black)
+    t.write(tostring(text):sub(1, math.max(0, w - x + 1)))
+  end
+  local function wrap(text, width)
+    local lines = {}
+    while #text > width do
+      local cut = text:sub(1, width + 1):match("^.*() ") or width + 1 -- break at a space
+      lines[#lines + 1] = text:sub(1, cut - 1); text = text:sub(cut):gsub("^ ", "")
+    end
+    lines[#lines + 1] = text
+    return lines
+  end
+  local function pretty(word) return (word:gsub("^.*:", ""):gsub("_seeds$", ""):gsub("@.*$", ""):gsub("_", " ")) end
+
+  local function search(list, find, name) -- names that begin with it come first: iron before crimson iron
+    local first, rest = {}, {}
+    for _, o in ipairs(list) do
+      local at = name(o):find(find, 1, true)
+      if at then table.insert(at == 1 and first or rest, o) end
+    end
+    for _, o in ipairs(rest) do first[#first + 1] = o end
+    return first
+  end
+
+  -- kinds of rows
+  local function button(text, go, color) return { text = text, go = go, color = color } end
+  local function choice(text, value, set) return { text = text, value = value, set = set, go = function() set(1) end } end
+  local function switch(text, on, set, yes, no) return choice(text, on and (yes or "yes") or no or "no", function() set(not on) end) end
+  local function number(text, t, key, low, high) -- arrows, or type the digits
+    local function set(n) t[key] = math.max(low, math.min(high, n)) end
+    return { text = text, value = t[key], number = true, set = function(step) set(t[key] + step) end, write = function(typed) set(tonumber(typed) or low) end }
+  end
+
+  ---- What can be configured. A draft holds the choices until they are saved.
+  local JOB = {
+    { "farm", "FARM", "wheat, carrots, melons...", "Farm-", "a diamond hoe, seeds, 2 water buckets, torches and dirt" },
+    { "magic", "MAGIC FARM", "Mystical Agriculture", "Magic-", "a diamond hoe, 2 water buckets, torches, dirt. Best with an RS Bridge" },
+    { "tree", "LUMBER", "cuts and replants trees", "Lumber-", "saplings" },
+    { "mine", "MINER", "digs for the ores you pick", "Miner-", "an empty bucket, to fetch lava" },
+    { "ranch", "RANCH", "breeds animals", "Ranch-", "the food of the animals, and a closed pen 2 blocks ahead" },
+    { "tank", "TANKER", "brings fuel to the others", "Tanker-", "lava or coal in the chest behind me" },
+  }
+  local function info(job) for _, j in ipairs(JOB) do if j[1] == job then return j end end end
+  local function kind() return store.magic() and "magic" or st.job end
+  local function draft(job, same)
+    local d = { job = job, same = same, name = os.getComputerLabel() or "", plots = {}, crop = job == "magic" and INFERIUM or "wheat", rows = 1, cols = 1, seeds = true,
+      storage = st.storage ~= false, animal = "cow", pen = 5, adults = 8, trees = 8, wood = "saplings", width = 16, depth = 20, length = 64, shift = 0, all = false,
+      ores = "iron copper coal diamond" }
+    if not same then
+      if d.name == "" or d.name:find("^%a+%-%d+$") then d.name = info(job)[4] .. os.getComputerID() end -- a name you chose stays
+      return d
+    end
+    d.seeds, d.wood, d.ores, d.animal = st.seeds ~= false, st.wood, st.ores, st.crop
+    if st.job == "farm" then
+      local list = words(st.crops)
+      d.rows, d.cols = (st.plots or { st.size, 1 })[1], (st.plots or { st.size, 1 })[2]
+      d.crop = list[1]
+      for p, crop in ipairs(list) do d.plots[math.floor((p - 1) / d.cols) * 100 + (p - 1) % d.cols] = crop end
+    elseif st.job == "ranch" then d.pen, d.adults = st.size, st.keepers
+    elseif st.job == "tree" then d.trees = st.size
+    elseif st.job == "mine" then d.width, d.depth, d.length, d.shift, d.all = st.size, st.depth or -st.level, st.length, st.shift, st.all or false end
+    return d
+  end
+  local function cropsOf(d)
+    local list = {}
+    for r = 0, d.rows - 1 do for c = 0, d.cols - 1 do list[#list + 1] = d.plots[r * 100 + c] or d.crop end end
+    return list
+  end
+  local function shape(d) -- what cannot change while it works: these are the words of the typed command
+    if d.job == "farm" or d.job == "magic" then return { d.rows .. "x" .. d.cols }
+    elseif d.job == "tree" then return { tostring(d.trees) }
+    elseif d.job == "ranch" then return { d.animal, tostring(d.pen), tostring(d.adults) }
+    elseif d.job == "mine" then return { tostring(d.width), tostring(d.depth), tostring(d.length), "shift", tostring(d.shift), d.all and "all" or nil } end
+    return {}
+  end
+  local function live(d) -- what can
+    local farm = d.job == "farm" or d.job == "magic"
+    local set = { storage = d.storage, wood = d.job == "tree" and d.wood or nil, ores = d.job == "mine" and d.ores or nil }
+    if farm then set.crops, set.seeds = table.concat(cropsOf(d), " "), d.seeds end
+    return set
+  end
+  local function apply(d)
+    if d.name ~= "" then os.setComputerLabel(d.name) end
+    local set, args = live(d), shape(d)
+    if d.same and table.concat(args, " ") == table.concat(shape(draft(d.job, true)), " ") then
+      local changed = st.edit and st.edit.set or {}
+      for k, v in pairs(set) do
+        if k == "storage" and v ~= (st.storage ~= false) or k == "seeds" and v ~= (st.seeds ~= false) or k ~= "storage" and k ~= "seeds" and v ~= st[k] then
+          changed[k], st[k] = v, v
+          if k == "crops" then st.full, st.grow, st.fresh = false, nil, true end
+          if k == "storage" and not v then st.linked = nil end
+        end
+      end
+      if next(changed) then st.edit = { n = math.random(1, 1e9), set = changed } end -- the control room has to agree, see handle()
+      save()
+    elseif not ui.pending() then
+      if set.crops then table.insert(args, 1, (set.crops:gsub(" ", ","))) end
+      table.insert(args, 1, d.job == "magic" and "farm" or d.job)
+      ui.setup({ args = args, set = set, same = d.same, order = d.same and st.order or "go" })
+    end
+    home()
+  end
+
+  ---- Pages
+  local function write(title, get, set, hint) -- one line of text
+    open(function(me)
+      if not me.ready then me.ready, me.text = true, get() end
+      return { title = title, typing = true, foot = "Type, then Enter", rows = { button("OK", function() set(me.text); close() end) }, head = hint }
+    end)
+  end
+  local function crops(magicOnly, set)
+    local list = {}
+    if not magicOnly then for _, c in ipairs({ "wheat", "carrot", "potato", "beetroot", "melon", "pumpkin" }) do list[#list + 1] = { c, c } end end
+    local spells = {}
+    for _, m in pairs(MAGIC) do spells[#spells + 1] = m end
+    table.sort(spells, function(p, q) if p.tier ~= q.tier then return p.tier < q.tier end return p.name < q.name end)
+    for _, m in ipairs(spells) do list[#list + 1] = { ("%s  (magic, tier %d)"):format(pretty(m.name), m.tier), seedId(m) } end
+    open(function(me)
+      local rows, find = {}, me.text:lower():gsub("_", " ")
+      for _, c in ipairs(search(list, find, function(c) return c[1] end)) do rows[#rows + 1] = button(c[1], function() set(c[2]); close() end) end
+      local id = me.text:lower()
+      if not magicOnly and id:find("^[%w_%.%-]+:[%w_/%.%-]+$") then rows[#rows + 1] = button("Use the seed " .. id, function() set(id); close() end) end
+      return { title = "WHICH CROP?", typing = true, foot = "Type to search. Enter: choose", rows = rows,
+        head = not rows[1] and { "Not in my list. For another mod, type", "its full seed id, like mod:rice_seeds" } or nil }
+    end)
+  end
+  local function plots(d)
+    open(function()
+      local rows = {}
+      for r = 0, d.rows - 1 do for c = 0, d.cols - 1 do
+        local key = r * 100 + c
+        rows[#rows + 1] = { text = ("Plot %d ahead, %d right"):format(r + 1, c + 1), value = pretty(d.plots[key] or d.crop), go = function() crops(d.job == "magic", function(word) d.plots[key] = word end) end }
+      end end
+      return { title = "CROP OF EVERY PLOT", rows = rows, foot = "Enter: change   Backspace: back" }
+    end)
+  end
+  local function oresPage(d)
+    local all, list = {}, {}
+    for _, o in ipairs(ORES) do all[o] = true end
+    for o in pairs(KNOWN) do all[o] = true end
+    for o in pairs(st.seen) do all[o] = true end
+    for word in d.ores:gmatch("%S+") do all[label(word)] = true end
+    for o in pairs(all) do list[#list + 1] = o end
+    local function chosen(name) for word in d.ores:gmatch("%S+") do if label(word) == name then return word end end end
+    table.sort(list, function(p, q) -- chosen ones first
+      local a, b = chosen(p) ~= nil, chosen(q) ~= nil
+      if a ~= b then return a end
+      return p < q
+    end)
+    local function flip(name, word)
+      local had, out = chosen(name), {}
+      for o in d.ores:gmatch("%S+") do if o ~= had then out[#out + 1] = o end end
+      if not had then out[#out + 1] = word end
+      d.ores = table.concat(out, " ")
+    end
+    open(function(me)
+      local rows, find = {}, normal((me.text:gsub("%s+-?%d+", ""):gsub("%s+$", ""):gsub("%s+", "_")))
+      for _, o in ipairs(search(list, find, function(o) return o end)) do
+        rows[#rows + 1] = button((chosen(o) and "[x] " or "[ ] ") .. (o == "other" and "every other ore" or pretty(o)), function()
+          local _, _, _, lo, hi = checkOre(o, st.seen)
+          flip(o, not BAND[o] and lo and ("%s@%d@%d"):format(o, lo, hi) or o)
+          if me.text ~= "" then me.text, me.at = "", 1 end
+        end)
+      end
+      local verdict, message, name, lo, hi = checkOre(me.text, st.seen)
+      if me.text ~= "" and verdict ~= "bad" and (not all[name] or me.text:find("%d")) then
+        table.insert(rows, 1, button(("Add %s%s"):format(name, lo and (", Y %d to %d"):format(lo, hi) or ""), function()
+          if chosen(name) then flip(name) end
+          flip(name, lo and ("%s@%d@%d"):format(name, lo, hi) or name)
+          if not all[name] then all[name] = true; table.insert(list, 1, name) end
+          me.text = ""
+        end))
+      end
+      return { title = "WHICH ORES?", typing = true, rows = rows, foot = "Type to search. Enter: on/off",
+        head = not rows[1] and { message } or nil }
+    end)
+  end
+  local function start(d) -- last page before a new job begins
+    open(function()
+      local j = info(d.job)
+      local head = wrap("Storage chest BEHIND me, fuel chest ON TOP, free space ahead and to my right.", w - 2)
+      for _, line in ipairs(wrap("Give me " .. j[5] .. ".", w - 2)) do head[#head + 1] = line end
+      for _, line in ipairs(d.job == "tank" and {} or wrap(d.storage and "An RS Bridge UNDER me lets me get all this from Refined Storage." or "Refined Storage is off for me.", w - 2)) do head[#head + 1] = line end
+      if not rednet.isOpen() then head[#head + 1] = "! I have no wireless or ender modem" end
+      return { title = "BEFORE I START", head = head, rows = { button("START", function() apply(d) end), button("BACK", close) } }
+    end)
+  end
+  local function settings(d)
+    open(function()
+      local rows = {}
+      local function add(r) rows[#rows + 1] = r end
+      if d.job == "farm" or d.job == "magic" then
+        local list, mixed = cropsOf(d), false
+        for _, c in ipairs(list) do mixed = mixed or c ~= list[1] end
+        add({ text = "Crop", value = mixed and "mixed" or pretty(list[1]), go = function() crops(d.job == "magic", function(word) d.crop, d.plots = word, {} end) end })
+        add(number("Plots ahead (9x9 each)", d, "rows", 1, math.floor(25 / d.cols)))
+        add(number("Plots to the right", d, "cols", 1, math.floor(25 / d.rows)))
+        if list[2] then add(button("Another crop per plot...", function() plots(d) end)) end
+        add(switch("Extra seeds", d.seeds, function(v) d.seeds = v end, "keep", "throw away"))
+      elseif d.job == "tree" then
+        add(number("Trees", d, "trees", 1, 64))
+        for _, k in ipairs(WOOD) do
+          add(switch("Bring home " .. (k == "other" and "other things" or k), has(d.wood, k), function(on)
+            local list = {}
+            for _, o in ipairs(WOOD) do if o == k and on or o ~= k and has(d.wood, o) then list[#list + 1] = o end end
+            d.wood = table.concat(list, " ")
+          end))
+        end
+      elseif d.job == "mine" then
+        add({ text = "Ores", value = #words(d.ores) .. " chosen", go = function() oresPage(d) end })
+        add(number("Blocks wide, to the right", d, "width", 1, 200))
+        add(number("Blocks long, ahead", d, "length", 1, 1000))
+        add(number("Dig from this far below me", d, "depth", 0, 380))
+        add(number("Begin further to the right", d, "shift", -200, 200))
+        add(switch("Search", d.all, function(v) d.all = v end, "every height", "best heights"))
+      elseif d.job == "ranch" then
+        local animals = { "cow", "sheep", "pig", "chicken", "goat" }
+        add(choice("Animal", d.animal, function(step)
+          for i, a in ipairs(animals) do if a == d.animal then d.animal = animals[(i - 1 + step) % #animals + 1]; return end end
+        end))
+        add(number("Pen, blocks on each side", d, "pen", 2, 16))
+        add(number("Adults to keep", d, "adults", 2, 100))
+      end
+      add(switch("Refined Storage", d.storage, function(v) d.storage = v end, "on", "off"))
+      add({ text = "Name", value = d.name, go = function()
+        write("MY NAME", function() return d.name end, function(s) s = s:gsub("^%s+", ""):gsub("%s+$", ""); if s ~= "" then d.name = s end end)
+      end })
+      add(d.same and button("SAVE", function() apply(d) end, colors.lime) or button("NEXT", function() start(d) end, colors.lime))
+      return { title = info(d.job)[2] .. (d.same and " SETTINGS" or ": NEW JOB"), rows = rows, foot = "Left/Right or digits: change" }
+    end)
+  end
+  local function jobs()
+    open(function()
+      local rows = {}
+      for _, j in ipairs(JOB) do rows[#rows + 1] = { text = j[2], value = j[3], go = function() settings(draft(j[1])) end } end
+      return { title = "WHAT SHOULD I DO?", rows = rows, foot = st.job == "none" and "Up/Down, then Enter" or "Forgets the old job. Backspace: back" }
+    end)
+  end
+  local function problems()
+    open(function()
+      local rows = {}
+      for _, p in ipairs(ui.trouble) do
+        for i, line in ipairs(wrap(p.text .. (p.n > 1 and (" (%d times)"):format(p.n) or ""), w - 8)) do rows[#rows + 1] = { text = (i == 1 and p.at or "     ") .. " " .. line } end
+      end
+      if rows[1] then rows[#rows + 1] = button("CLEAR THIS LIST", function() ui.trouble = {}; fs.delete("hive.log"); close() end) end
+      return { title = "PROBLEMS, NEWEST FIRST", rows = rows, head = not rows[1] and { "Nothing went wrong so far" } or nil, foot = "Backspace: back" }
+    end)
+  end
+  local function items()
+    open(function()
+      local rows = {}
+      for n, k in pairs(st.got) do rows[#rows + 1] = { text = n, value = k } end
+      table.sort(rows, function(p, q) if p.value ~= q.value then return p.value > q.value end return p.text < q.text end)
+      return { title = "BROUGHT HOME", rows = rows, head = not rows[1] and { "Nothing yet" } or nil, foot = "Backspace: back" }
+    end)
+  end
+  open(function()
+    local state = ui.state()
+    local bad = state:sub(1, 1) == "!"
+    local head, rows = {}, {}
+    local lines = wrap(bad and state:sub(3) or type(ui.pending()) == "table" and "Coming home for the new settings" or state, w - 2)
+    for i = 1, 3 do head[i] = lines[i] and { lines[i], bad and colors.white or colors.lime, bad and colors.red or nil } or i == 3 and "" or nil end
+    if st.job == "none" then
+      return { title = os.getComputerLabel() or "HIVE TURTLE", head = { "Hello! I have no job yet." }, rows = { button("CHOOSE MY JOB", jobs) }, foot = "Enter: choose" }
+    end
+    while #head < 3 do head[#head + 1] = "" end
+    local f = fuel()
+    head[#head + 1] = { ("Fuel %s"):format(f == math.huge and "unlimited" or f), f < 1000 and colors.orange or nil, nil, math.min(1, f / 5000) }
+    if st.box then head[#head + 1] = { ("Chest %d%% full"):format(st.box * 100), st.box >= 0.8 and colors.orange or nil, nil, st.box } end
+    local function side(n, plus, minus) return ("%d %s"):format(math.abs(n), n < 0 and minus or plus) end
+    head[#head + 1] = st.a == 0 and st.b == 0 and st.y == 0 and "On my dock" or
+      ("%s, %s, %s"):format(side(st.a, "ahead", "behind"), side(st.b, "right", "left"), side(st.y, "up", "down"))
+    if state:find("^! Lost") or state:find("^! No GPS") then rows[1] = button("I AM ON MY DOCK NOW", function() ui.redock = true end)
+    elseif ui.stuck then rows[1] = button("TRY AGAIN", function() ui.stuck = false end) end
+    rows[#rows + 1] = st.order == "go" and button("STOP AND COME HOME", function() st.order = "home"; save() end) or button("START WORKING", function() st.order = "go"; save() end)
+    rows[#rows + 1] = button("SETTINGS", function() settings(draft(kind(), true)) end)
+    rows[#rows + 1] = button("PROBLEMS" .. (ui.trouble[1] and " (" .. #ui.trouble .. ")" or ""), problems)
+    rows[#rows + 1] = button("BROUGHT HOME", items)
+    rows[#rows + 1] = button("CHANGE JOB", jobs)
+    return { title = (os.getComputerLabel() or "") .. "  " .. (info(kind()) or { "", "" })[2], head = head, rows = rows, foot = "Up/Down, Enter.  Hold Ctrl+T: quit" }
+  end)
+  if st.job == "none" then jobs() end
+
+  local function draw()
+    local me = stack[#stack]
+    local p = me.build(me)
+    if stack[#stack] ~= me then return draw() end
+    t.setVisible(false); t.setBackgroundColor(colors.black); t.clear()
+    clicks = {}
+    put(1, 1, (" " .. p.title .. (" "):rep(w)):sub(1, w - 4) .. ("v%d "):format(BUILD), colors.black, colors.white)
+    local y = 2
+    if p.typing then put(2, y, "> " .. me.text:sub(-(w - 5)) .. "_", colors.yellow); y = y + 1 end
+    for _, line in ipairs(p.head or {}) do
+      if type(line) == "string" then line = { line } end
+      put(2, y, line[1], line[2] or colors.lightGray, line[3])
+      if line[4] then
+        local x, long = 20, w - 20
+        local full = math.floor(line[4] * long + 0.5)
+        put(x, y, (" "):rep(full), nil, line[2] or colors.lime); put(x + full, y, (" "):rep(long - full), nil, colors.gray)
+      end
+      y = y + 1
+    end
+    local fit = h - y -- the last line is for help
+    me.rows = p.rows
+    me.at = math.max(1, math.min(me.at, #p.rows))
+    me.top = math.max(1, math.min(math.max(me.at - fit + 1, math.min(me.top, me.at)), #p.rows - fit + 1))
+    me.fit = fit
+    for i = me.top, math.min(#p.rows, me.top + fit - 1) do
+      local r, on = p.rows[i], i == me.at
+      local fg, bg = on and colors.black or r.color or colors.white, on and colors.white or colors.black
+      put(1, y, (on and ">" or " ") .. (r.text .. (" "):rep(w)):sub(1, w - 1), fg, bg)
+      if r.value ~= nil then
+        local value = tostring(r.value):sub(1, w - 4)
+        if r.set then value = "< " .. value .. " >" end
+        put(math.max(3, w - #value), y, value, on and colors.black or colors.yellow, bg)
+      end
+      clicks[y] = i
+      y = y + 1
+    end
+    put(1, h, p.foot or "", colors.lightGray)
+    local more = (me.top > 1 and "^" or " ") .. (me.top + fit <= #p.rows and "v" or " ")
+    put(w - 1, h, more, colors.white)
+    t.setVisible(true)
+    me.typing = p.typing
+  end
+  local function press(me, r) if r and r.go then r.go() elseif r and r.set then r.set(1) end end
+
+  while true do
+    draw()
+    local timer = os.startTimer(1)
+    local ev, a, x, y
+    repeat ev, a, x, y = os.pullEvent() until ev == "key" or ev == "char" or ev == "paste" or ev == "mouse_click" or ev == "mouse_scroll" or ev == "timer" and a == timer
+    local me = stack[#stack]
+    local r = me.rows[me.at]
+    if ev == "key" then
+      if a == keys.up or a == keys.down then
+        me.digits = nil
+        me.at = (me.at - 1 + (a == keys.up and -1 or 1)) % math.max(1, #me.rows) + 1
+      elseif a == keys.pageUp or a == keys.pageDown then me.at = me.at + (a == keys.pageUp and -me.fit or me.fit)
+      elseif a == keys.left or a == keys.right then
+        me.digits = nil
+        if r and r.set then r.set(a == keys.left and -1 or 1) end
+      elseif (a == keys.enter or a == keys.numPadEnter) and not x then me.digits = nil; press(me, r) -- x: the key is being held down
+      elseif a == keys.backspace then
+        if me.typing and me.text ~= "" then me.text = me.text:sub(1, -2)
+        elseif me.digits and me.digits ~= "" then me.digits = me.digits:sub(1, -2); r.write(me.digits)
+        elseif not x then close() end
+      end
+    elseif ev == "char" or ev == "paste" then
+      if me.typing then me.text, me.at = (me.text .. a):sub(1, 60), 1
+      elseif r and r.number and a:find("^[%d%-]$") then me.digits = ((me.digits or "") .. a):sub(1, 5); if tonumber(me.digits) then r.write(me.digits) end end
+    elseif ev == "mouse_scroll" then me.at = me.at + a
+    elseif ev == "mouse_click" then
+      if clicks[y] then
+        me.at, me.digits = clicks[y], nil
+        r = me.rows[me.at]
+        if r.set and x >= w - #tostring(r.value) - 5 and x <= w - #tostring(r.value) - 3 then r.set(-1) else press(me, r) end
+      elseif y == h then close() end
+    end
+  end
 end
 
 -- What a turtle can craft itself: how many it makes, the grid row by row, the ingredients ("a|b": either will do)
@@ -1508,10 +1903,9 @@ st.shift, st.roof = st.shift or 0, st.roof or {}
 st.ores = st.ores or "iron copper coal diamond"
 st.keep, st.known, st.seen = st.keep or {}, st.known or {}, st.seen or {} -- what ores were seen to drop
 local state, version, pending, refused = "Starting", fingerprint(source()), false, nil -- pending: a new version, or a new setup
-local stuck, redock = false, false -- waiting for a person after an error; somebody put us back on the dock
 st.wood = st.wood or "saplings"
 if st.job == "farm" then st.crops = st.crops or (st.crop .. " "):rep(st.size):sub(1, -2) end
-local function say(s) if s ~= state then state = s; if s:sub(1, 1) == "!" then complain(s:sub(3)) end end end
+local function say(s) if s ~= state then state = s; if s:sub(1, 1) == "!" then ui.complain(s:sub(3)) end end end
 local function fuel() local f = turtle.getFuelLevel(); return f == "unlimited" and math.huge or f end
 
 local function intend(op) st.op, st.fuel = op, fuel(); save() end -- noted before every step, see settle()
@@ -1854,6 +2248,8 @@ local function contents(side) -- how full a chest is (0 to 1), how much fuel is 
   return used / math.max(1, peripheral.call(side, "size") or 1), units, items
 end
 -- The storage network: an RS Bridge (or ME Bridge) of Advanced Peripherals that touches the turtle on its dock.
+local store, lacks, over, nice, fuelChest
+do -- the names in here are out of reach further down, which keeps us under the 200 (test/locals.py)
 local BENCH, PICKAXE = "minecraft:crafting_table", "minecraft:diamond_pickaxe"
 local RAW = 32 -- crafting never takes the last 32 of your own materials
 local function spare(name) -- (4 for the very rare ones, and everything of Mystical Agriculture is for us)
@@ -1862,9 +2258,9 @@ local function spare(name) -- (4 for the very rare ones, and everything of Mysti
 end
 local SIDES = { "@up", "@down", "@north", "@south", "@east", "@west" }
 local GRID = { 1, 2, 3, 5, 6, 7, 9, 10, 11 }
-local store = { short = {} } -- short: what we could not get, for the screen
-local function lacks(what) if not store.quiet then store.short[what] = true end end
-local function over() return st.order == "home" or pending end
+store = { short = {} } -- short: what we could not get, for the screen
+function lacks(what) if not store.quiet then store.short[what] = true end end
+function over() return st.order == "home" or pending end
 function store.find()
   if st.a ~= 0 or st.b ~= 0 or st.y ~= 0 then return nil end
   if st.storage == false and held ~= "crafting_table" then return nil end -- switched off on the wall; but first get the pickaxe back
@@ -1927,7 +2323,7 @@ function store.give(keep) -- everything on board into the network; false when it
   end)
   return clean
 end
-local function nice(spec) return spec:find("{", 1, true) and "full soul jars of " .. spec:match('type:".-:([%w_]+)') or (spec:gsub("^.*[|>]", ""):gsub("^.*[:/]", ""):gsub("_", " ")) end
+function nice(spec) return spec:find("{", 1, true) and "full soul jars of " .. spec:match('type:".-:([%w_]+)') or (spec:gsub("^.*[|>]", ""):gsub("^.*[:/]", ""):gsub("_", " ")) end
 function store.unbench() -- pickaxe back in hand
   while held == "crafting_table" and not pending do
     if (count(PICKAXE) > 0 or store.take(PICKAXE, 1) > 0) and tool("pickaxe") then break end
@@ -2051,7 +2447,7 @@ end
 function store.collect(side) -- the storage chest behind the dock is emptied into the network
   if store.find() and peripheral.hasType(side, "inventory") then store.ask("importItem", side, {}) end
 end
-local function fuelChest() -- on top; a fluid tank there may call itself an inventory too
+function fuelChest() -- on top; a fluid tank there may call itself an inventory too
   return peripheral.hasType("top", "inventory") and not peripheral.hasType("top", "fluid_storage") and not pcall(peripheral.call, "top", "getStored")
 end
 function store.refuel(side, goal) -- fill the fuel chest up, or take some on board until we have goal
@@ -2160,6 +2556,7 @@ function store.why() -- short of what?
   for n in pairs(store.short) do list[#list + 1] = n end
   table.sort(list)
   return list[1] and "short of " .. table.concat(list, ", ") or nil
+end
 end
 
 local function measure() -- for the wall: only possible while we stand on the dock
@@ -3110,6 +3507,8 @@ end
 
 ---- finding our place again
 local function locate() local x, y, z = gps.locate(2); if x then return { x = x, y = y, z = z } end end
+local atDock, findHome, findPlace
+do -- the names in here are out of reach further down, which keeps us under the 200 (test/locals.py)
 local function gpsHeading(p) -- steps forward once to learn the heading; returns it and the new position
   for _ = 1, 4 do
     if move("forward") then
@@ -3121,13 +3520,13 @@ local function gpsHeading(p) -- steps forward once to learn the heading; returns
     turn(true)
   end
 end
-local function atDock()
+function atDock()
   for _ = 1, 4 do
     if peripheral.hasType("back", "inventory") then st.a, st.b, st.y, st.h = 0, 0, 0, 0; save(); return true end
     turtle.turnRight()
   end
 end
-local function findHome() -- on the dock: learn the real coordinates as soon as there is a GPS
+function findHome() -- on the dock: learn the real coordinates as soon as there is a GPS
   if st.home then return end
   local p = locate()
   if not p then return end
@@ -3203,7 +3602,7 @@ local function settle() -- the step we were taking when everything stopped: a mo
   save()
   seek = nil
 end
-local function findPlace()
+function findPlace()
   settle()
   if st.a == 0 and st.b == 0 and st.y == 0 and atDock() then return true end
   if not st.home then return peripheral.hasType("back", "inventory") and atDock() or searchHome() end
@@ -3227,6 +3626,7 @@ local function findPlace()
   st.a, st.b, st.y = dx * f[1] + dz * f[2], dx * s[1] + dz * s[2], q.y - st.home.y
   st.h = (h - st.home.h) % 4; save()
   return true
+end
 end
 
 -- We obey the first control room that talks to us, until a job is typed in by hand again.
@@ -3258,9 +3658,9 @@ local function handle(from, m)
   save()
   if type(m.code) == "string" and not pending and fingerprint(m.code) ~= version then
     local good, why = load(m.code, "=hive", "t", {})
-    if not good then refused = tostring(why); complain("Update refused: " .. refused); return end
+    if not good then refused = tostring(why); ui.complain("Update refused: " .. refused); return end
     local f = fs.open("hive.new", "w")
-    if not f then refused = "cannot write the file"; complain("Update refused: " .. refused); return end
+    if not f then refused = "cannot write the file"; ui.complain("Update refused: " .. refused); return end
     f.write(m.code); f.close()
     pending, refused = m.code, nil -- kept in memory too, see install()
   end
@@ -3337,9 +3737,9 @@ local function work()
     local ok, r = guard(findPlace)
     while not (ok and r) do
       say(st.home and not locate() and "! No GPS signal: waiting for it to find my place" or "! Lost: put me back on my dock and tell me so on my screen")
-      for _ = 1, 5 do if not redock then sleep(1) end end
-      if redock then
-        redock = false
+      for _ = 1, 5 do if not ui.redock then sleep(1) end end
+      if ui.redock then
+        ui.redock = false
         if atDock() then break end
         say("! Lost: there is no chest next to me, this is not my dock"); sleep(5)
       end
@@ -3350,7 +3750,7 @@ local function work()
     while not atDock() do say("! Place a chest behind me"); sleep(3); if type(pending) == "table" then install() end end
     if fs.exists("hive.soil") and not (setup and setup.same) then fs.delete("hive.soil") end -- another field
     local ok, why = guard(findHome)
-    if not ok then complain(tostring(why)) end
+    if not ok then ui.complain(tostring(why)) end
     save(); autostart("resume")
     if setup then fs.delete("hive.setup") end
     if not rednet.isOpen() then st.order = "go" end
@@ -3379,391 +3779,22 @@ local function work()
       say("! " .. tostring(r))
       local was = st.order
       local wait = tostring(r):find("^Blocked") and 30 or math.huge -- often just another turtle: try again
-      stuck = true
-      while stuck and st.order == was and not pending and wait > 0 do sleep(1); wait = wait - 1 end
-      stuck = false
+      ui.stuck = true
+      while ui.stuck and st.order == was and not pending and wait > 0 do sleep(1); wait = wait - 1 end
+      ui.stuck = false
     end
   end
 end
 
----------------------------------------------------------------- THE TURTLE'S OWN SCREEN
--- 39 x 13 characters on every turtle. Normal ones only get keys, so everything works with arrows, Enter and Backspace;
--- advanced ones may click too. A page is a function that lists its rows afresh for every drawing.
-local function panel()
-  local real = term.current()
-  local w, h = real.getSize()
-  local t = window.create(real, 1, 1, w, h, false) -- drawn hidden, so it does not flicker
-  local stack, clicks = {}, {}
-  local function open(build) stack[#stack + 1] = { build = build, at = 1, top = 1, text = "" } end
-  local function close() if stack[2] then stack[#stack] = nil end end
-  local function home() while stack[2] do stack[#stack] = nil end stack[1].at = 1 end
-  local function put(x, y, text, fg, bg)
-    t.setCursorPos(x, y); t.setTextColor(fg or colors.white); t.setBackgroundColor(bg or colors.black)
-    t.write(tostring(text):sub(1, math.max(0, w - x + 1)))
-  end
-  local function wrap(text, width)
-    local lines = {}
-    while #text > width do
-      local cut = text:sub(1, width + 1):match("^.*() ") or width + 1 -- break at a space
-      lines[#lines + 1] = text:sub(1, cut - 1); text = text:sub(cut):gsub("^ ", "")
-    end
-    lines[#lines + 1] = text
-    return lines
-  end
-  local function pretty(word) return (word:gsub("^.*:", ""):gsub("_seeds$", ""):gsub("@.*$", ""):gsub("_", " ")) end
-
-  local function search(list, find, name) -- names that begin with it come first: iron before crimson iron
-    local first, rest = {}, {}
-    for _, o in ipairs(list) do
-      local at = name(o):find(find, 1, true)
-      if at then table.insert(at == 1 and first or rest, o) end
-    end
-    for _, o in ipairs(rest) do first[#first + 1] = o end
-    return first
-  end
-
-  -- kinds of rows
-  local function button(text, go, color) return { text = text, go = go, color = color } end
-  local function choice(text, value, set) return { text = text, value = value, set = set, go = function() set(1) end } end
-  local function switch(text, on, set, yes, no) return choice(text, on and (yes or "yes") or no or "no", function() set(not on) end) end
-  local function number(text, t, key, low, high) -- arrows, or type the digits
-    local function set(n) t[key] = math.max(low, math.min(high, n)) end
-    return { text = text, value = t[key], number = true, set = function(step) set(t[key] + step) end, write = function(typed) set(tonumber(typed) or low) end }
-  end
-
-  ---- What can be configured. A draft holds the choices until they are saved.
-  local JOB = {
-    { "farm", "FARM", "wheat, carrots, melons...", "Farm-", "a diamond hoe, seeds, 2 water buckets, torches and dirt" },
-    { "magic", "MAGIC FARM", "Mystical Agriculture", "Magic-", "a diamond hoe, 2 water buckets, torches, dirt. Best with an RS Bridge" },
-    { "tree", "LUMBER", "cuts and replants trees", "Lumber-", "saplings" },
-    { "mine", "MINER", "digs for the ores you pick", "Miner-", "an empty bucket, to fetch lava" },
-    { "ranch", "RANCH", "breeds animals", "Ranch-", "the food of the animals, and a closed pen 2 blocks ahead" },
-    { "tank", "TANKER", "brings fuel to the others", "Tanker-", "lava or coal in the chest behind me" },
-  }
-  local function info(job) for _, j in ipairs(JOB) do if j[1] == job then return j end end end
-  local function kind() return store.magic() and "magic" or st.job end
-  local function draft(job, same)
-    local d = { job = job, same = same, name = os.getComputerLabel() or "", plots = {}, crop = job == "magic" and INFERIUM or "wheat", rows = 1, cols = 1, seeds = true,
-      storage = st.storage ~= false, animal = "cow", pen = 5, adults = 8, trees = 8, wood = "saplings", width = 16, depth = 20, length = 64, shift = 0, all = false,
-      ores = "iron copper coal diamond" }
-    if not same then
-      if d.name == "" or d.name:find("^%a+%-%d+$") then d.name = info(job)[4] .. os.getComputerID() end -- a name you chose stays
-      return d
-    end
-    d.seeds, d.wood, d.ores, d.animal = st.seeds ~= false, st.wood, st.ores, st.crop
-    if st.job == "farm" then
-      local list = words(st.crops)
-      d.rows, d.cols = (st.plots or { st.size, 1 })[1], (st.plots or { st.size, 1 })[2]
-      d.crop = list[1]
-      for p, crop in ipairs(list) do d.plots[math.floor((p - 1) / d.cols) * 100 + (p - 1) % d.cols] = crop end
-    elseif st.job == "ranch" then d.pen, d.adults = st.size, st.keepers
-    elseif st.job == "tree" then d.trees = st.size
-    elseif st.job == "mine" then d.width, d.depth, d.length, d.shift, d.all = st.size, st.depth or -st.level, st.length, st.shift, st.all or false end
-    return d
-  end
-  local function cropsOf(d)
-    local list = {}
-    for r = 0, d.rows - 1 do for c = 0, d.cols - 1 do list[#list + 1] = d.plots[r * 100 + c] or d.crop end end
-    return list
-  end
-  local function shape(d) -- what cannot change while it works: these are the words of the typed command
-    if d.job == "farm" or d.job == "magic" then return { d.rows .. "x" .. d.cols }
-    elseif d.job == "tree" then return { tostring(d.trees) }
-    elseif d.job == "ranch" then return { d.animal, tostring(d.pen), tostring(d.adults) }
-    elseif d.job == "mine" then return { tostring(d.width), tostring(d.depth), tostring(d.length), "shift", tostring(d.shift), d.all and "all" or nil } end
-    return {}
-  end
-  local function live(d) -- what can
-    local farm = d.job == "farm" or d.job == "magic"
-    local set = { storage = d.storage, wood = d.job == "tree" and d.wood or nil, ores = d.job == "mine" and d.ores or nil }
-    if farm then set.crops, set.seeds = table.concat(cropsOf(d), " "), d.seeds end
-    return set
-  end
-  local function apply(d)
-    if d.name ~= "" then os.setComputerLabel(d.name) end
-    local set, args = live(d), shape(d)
-    if d.same and table.concat(args, " ") == table.concat(shape(draft(d.job, true)), " ") then
-      local changed = st.edit and st.edit.set or {}
-      for k, v in pairs(set) do
-        if k == "storage" and v ~= (st.storage ~= false) or k == "seeds" and v ~= (st.seeds ~= false) or k ~= "storage" and k ~= "seeds" and v ~= st[k] then
-          changed[k], st[k] = v, v
-          if k == "crops" then st.full, st.grow, st.fresh = false, nil, true end
-          if k == "storage" and not v then st.linked = nil end
-        end
-      end
-      if next(changed) then st.edit = { n = math.random(1, 1e9), set = changed } end -- the control room has to agree, see handle()
-      save()
-    elseif not pending then
-      if set.crops then table.insert(args, 1, (set.crops:gsub(" ", ","))) end
-      table.insert(args, 1, d.job == "magic" and "farm" or d.job)
-      pending = { args = args, set = set, same = d.same, order = d.same and st.order or "go" }
-    end
-    home()
-  end
-
-  ---- Pages
-  local function write(title, get, set, hint) -- one line of text
-    open(function(me)
-      if not me.ready then me.ready, me.text = true, get() end
-      return { title = title, typing = true, foot = "Type, then Enter", rows = { button("OK", function() set(me.text); close() end) }, head = hint }
-    end)
-  end
-  local function crops(magicOnly, set)
-    local list = {}
-    if not magicOnly then for _, c in ipairs({ "wheat", "carrot", "potato", "beetroot", "melon", "pumpkin" }) do list[#list + 1] = { c, c } end end
-    local spells = {}
-    for _, m in pairs(MAGIC) do spells[#spells + 1] = m end
-    table.sort(spells, function(p, q) if p.tier ~= q.tier then return p.tier < q.tier end return p.name < q.name end)
-    for _, m in ipairs(spells) do list[#list + 1] = { ("%s  (magic, tier %d)"):format(pretty(m.name), m.tier), seedId(m) } end
-    open(function(me)
-      local rows, find = {}, me.text:lower():gsub("_", " ")
-      for _, c in ipairs(search(list, find, function(c) return c[1] end)) do rows[#rows + 1] = button(c[1], function() set(c[2]); close() end) end
-      local id = me.text:lower()
-      if not magicOnly and id:find("^[%w_%.%-]+:[%w_/%.%-]+$") then rows[#rows + 1] = button("Use the seed " .. id, function() set(id); close() end) end
-      return { title = "WHICH CROP?", typing = true, foot = "Type to search. Enter: choose", rows = rows,
-        head = not rows[1] and { "Not in my list. For another mod, type", "its full seed id, like mod:rice_seeds" } or nil }
-    end)
-  end
-  local function plots(d)
-    open(function()
-      local rows = {}
-      for r = 0, d.rows - 1 do for c = 0, d.cols - 1 do
-        local key = r * 100 + c
-        rows[#rows + 1] = { text = ("Plot %d ahead, %d right"):format(r + 1, c + 1), value = pretty(d.plots[key] or d.crop), go = function() crops(d.job == "magic", function(word) d.plots[key] = word end) end }
-      end end
-      return { title = "CROP OF EVERY PLOT", rows = rows, foot = "Enter: change   Backspace: back" }
-    end)
-  end
-  local function oresPage(d)
-    local all, list = {}, {}
-    for _, o in ipairs(ORES) do all[o] = true end
-    for o in pairs(KNOWN) do all[o] = true end
-    for o in pairs(st.seen) do all[o] = true end
-    for word in d.ores:gmatch("%S+") do all[label(word)] = true end
-    for o in pairs(all) do list[#list + 1] = o end
-    local function chosen(name) for word in d.ores:gmatch("%S+") do if label(word) == name then return word end end end
-    table.sort(list, function(p, q) -- chosen ones first
-      local a, b = chosen(p) ~= nil, chosen(q) ~= nil
-      if a ~= b then return a end
-      return p < q
-    end)
-    local function flip(name, word)
-      local had, out = chosen(name), {}
-      for o in d.ores:gmatch("%S+") do if o ~= had then out[#out + 1] = o end end
-      if not had then out[#out + 1] = word end
-      d.ores = table.concat(out, " ")
-    end
-    open(function(me)
-      local rows, find = {}, normal((me.text:gsub("%s+-?%d+", ""):gsub("%s+$", ""):gsub("%s+", "_")))
-      for _, o in ipairs(search(list, find, function(o) return o end)) do
-        rows[#rows + 1] = button((chosen(o) and "[x] " or "[ ] ") .. (o == "other" and "every other ore" or pretty(o)), function()
-          local _, _, _, lo, hi = checkOre(o, st.seen)
-          flip(o, not BAND[o] and lo and ("%s@%d@%d"):format(o, lo, hi) or o)
-          if me.text ~= "" then me.text, me.at = "", 1 end
-        end)
-      end
-      local verdict, message, name, lo, hi = checkOre(me.text, st.seen)
-      if me.text ~= "" and verdict ~= "bad" and (not all[name] or me.text:find("%d")) then
-        table.insert(rows, 1, button(("Add %s%s"):format(name, lo and (", Y %d to %d"):format(lo, hi) or ""), function()
-          if chosen(name) then flip(name) end
-          flip(name, lo and ("%s@%d@%d"):format(name, lo, hi) or name)
-          if not all[name] then all[name] = true; table.insert(list, 1, name) end
-          me.text = ""
-        end))
-      end
-      return { title = "WHICH ORES?", typing = true, rows = rows, foot = "Type to search. Enter: on/off",
-        head = not rows[1] and { message } or nil }
-    end)
-  end
-  local function start(d) -- last page before a new job begins
-    open(function()
-      local j = info(d.job)
-      local head = wrap("Storage chest BEHIND me, fuel chest ON TOP, free space ahead and to my right.", w - 2)
-      for _, line in ipairs(wrap("Give me " .. j[5] .. ".", w - 2)) do head[#head + 1] = line end
-      for _, line in ipairs(d.job == "tank" and {} or wrap(d.storage and "An RS Bridge UNDER me lets me get all this from Refined Storage." or "Refined Storage is off for me.", w - 2)) do head[#head + 1] = line end
-      if not rednet.isOpen() then head[#head + 1] = "! I have no wireless or ender modem" end
-      return { title = "BEFORE I START", head = head, rows = { button("START", function() apply(d) end), button("BACK", close) } }
-    end)
-  end
-  local function settings(d)
-    open(function()
-      local rows = {}
-      local function add(r) rows[#rows + 1] = r end
-      if d.job == "farm" or d.job == "magic" then
-        local list, mixed = cropsOf(d), false
-        for _, c in ipairs(list) do mixed = mixed or c ~= list[1] end
-        add({ text = "Crop", value = mixed and "mixed" or pretty(list[1]), go = function() crops(d.job == "magic", function(word) d.crop, d.plots = word, {} end) end })
-        add(number("Plots ahead (9x9 each)", d, "rows", 1, math.floor(25 / d.cols)))
-        add(number("Plots to the right", d, "cols", 1, math.floor(25 / d.rows)))
-        if list[2] then add(button("Another crop per plot...", function() plots(d) end)) end
-        add(switch("Extra seeds", d.seeds, function(v) d.seeds = v end, "keep", "throw away"))
-      elseif d.job == "tree" then
-        add(number("Trees", d, "trees", 1, 64))
-        for _, k in ipairs(WOOD) do
-          add(switch("Bring home " .. (k == "other" and "other things" or k), has(d.wood, k), function(on)
-            local list = {}
-            for _, o in ipairs(WOOD) do if o == k and on or o ~= k and has(d.wood, o) then list[#list + 1] = o end end
-            d.wood = table.concat(list, " ")
-          end))
-        end
-      elseif d.job == "mine" then
-        add({ text = "Ores", value = #words(d.ores) .. " chosen", go = function() oresPage(d) end })
-        add(number("Blocks wide, to the right", d, "width", 1, 200))
-        add(number("Blocks long, ahead", d, "length", 1, 1000))
-        add(number("Dig from this far below me", d, "depth", 0, 380))
-        add(number("Begin further to the right", d, "shift", -200, 200))
-        add(switch("Search", d.all, function(v) d.all = v end, "every height", "best heights"))
-      elseif d.job == "ranch" then
-        local animals = { "cow", "sheep", "pig", "chicken", "goat" }
-        add(choice("Animal", d.animal, function(step)
-          for i, a in ipairs(animals) do if a == d.animal then d.animal = animals[(i - 1 + step) % #animals + 1]; return end end
-        end))
-        add(number("Pen, blocks on each side", d, "pen", 2, 16))
-        add(number("Adults to keep", d, "adults", 2, 100))
-      end
-      add(switch("Refined Storage", d.storage, function(v) d.storage = v end, "on", "off"))
-      add({ text = "Name", value = d.name, go = function()
-        write("MY NAME", function() return d.name end, function(s) s = s:gsub("^%s+", ""):gsub("%s+$", ""); if s ~= "" then d.name = s end end)
-      end })
-      add(d.same and button("SAVE", function() apply(d) end, colors.lime) or button("NEXT", function() start(d) end, colors.lime))
-      return { title = info(d.job)[2] .. (d.same and " SETTINGS" or ": NEW JOB"), rows = rows, foot = "Left/Right or digits: change" }
-    end)
-  end
-  local function jobs()
-    open(function()
-      local rows = {}
-      for _, j in ipairs(JOB) do rows[#rows + 1] = { text = j[2], value = j[3], go = function() settings(draft(j[1])) end } end
-      return { title = "WHAT SHOULD I DO?", rows = rows, foot = st.job == "none" and "Up/Down, then Enter" or "Forgets the old job. Backspace: back" }
-    end)
-  end
-  local function problems()
-    open(function()
-      local rows = {}
-      for _, p in ipairs(trouble) do
-        for i, line in ipairs(wrap(p.text .. (p.n > 1 and (" (%d times)"):format(p.n) or ""), w - 8)) do rows[#rows + 1] = { text = (i == 1 and p.at or "     ") .. " " .. line } end
-      end
-      if rows[1] then rows[#rows + 1] = button("CLEAR THIS LIST", function() trouble = {}; fs.delete("hive.log"); close() end) end
-      return { title = "PROBLEMS, NEWEST FIRST", rows = rows, head = not rows[1] and { "Nothing went wrong so far" } or nil, foot = "Backspace: back" }
-    end)
-  end
-  local function items()
-    open(function()
-      local rows = {}
-      for n, k in pairs(st.got) do rows[#rows + 1] = { text = n, value = k } end
-      table.sort(rows, function(p, q) if p.value ~= q.value then return p.value > q.value end return p.text < q.text end)
-      return { title = "BROUGHT HOME", rows = rows, head = not rows[1] and { "Nothing yet" } or nil, foot = "Backspace: back" }
-    end)
-  end
-  open(function()
-    local bad = state:sub(1, 1) == "!"
-    local head, rows = {}, {}
-    local lines = wrap(bad and state:sub(3) or type(pending) == "table" and "Coming home for the new settings" or state, w - 2)
-    for i = 1, 3 do head[i] = lines[i] and { lines[i], bad and colors.white or colors.lime, bad and colors.red or nil } or i == 3 and "" or nil end
-    if st.job == "none" then
-      return { title = os.getComputerLabel() or "HIVE TURTLE", head = { "Hello! I have no job yet." }, rows = { button("CHOOSE MY JOB", jobs) }, foot = "Enter: choose" }
-    end
-    while #head < 3 do head[#head + 1] = "" end
-    local f = fuel()
-    head[#head + 1] = { ("Fuel %s"):format(f == math.huge and "unlimited" or f), f < 1000 and colors.orange or nil, nil, math.min(1, f / 5000) }
-    if st.box then head[#head + 1] = { ("Chest %d%% full"):format(st.box * 100), st.box >= 0.8 and colors.orange or nil, nil, st.box } end
-    local function side(n, plus, minus) return ("%d %s"):format(math.abs(n), n < 0 and minus or plus) end
-    head[#head + 1] = st.a == 0 and st.b == 0 and st.y == 0 and "On my dock" or
-      ("%s, %s, %s"):format(side(st.a, "ahead", "behind"), side(st.b, "right", "left"), side(st.y, "up", "down"))
-    if state:find("^! Lost") or state:find("^! No GPS") then rows[1] = button("I AM ON MY DOCK NOW", function() redock = true end)
-    elseif stuck then rows[1] = button("TRY AGAIN", function() stuck = false end) end
-    rows[#rows + 1] = st.order == "go" and button("STOP AND COME HOME", function() st.order = "home"; save() end) or button("START WORKING", function() st.order = "go"; save() end)
-    rows[#rows + 1] = button("SETTINGS", function() settings(draft(kind(), true)) end)
-    rows[#rows + 1] = button("PROBLEMS" .. (trouble[1] and " (" .. #trouble .. ")" or ""), problems)
-    rows[#rows + 1] = button("BROUGHT HOME", items)
-    rows[#rows + 1] = button("CHANGE JOB", jobs)
-    return { title = (os.getComputerLabel() or "") .. "  " .. (info(kind()) or { "", "" })[2], head = head, rows = rows, foot = "Up/Down, Enter.  Hold Ctrl+T: quit" }
-  end)
-  if st.job == "none" then jobs() end
-
-  local function draw()
-    local me = stack[#stack]
-    local p = me.build(me)
-    if stack[#stack] ~= me then return draw() end
-    t.setVisible(false); t.setBackgroundColor(colors.black); t.clear()
-    clicks = {}
-    put(1, 1, (" " .. p.title .. (" "):rep(w)):sub(1, w - 4) .. ("v%d "):format(BUILD), colors.black, colors.white)
-    local y = 2
-    if p.typing then put(2, y, "> " .. me.text:sub(-(w - 5)) .. "_", colors.yellow); y = y + 1 end
-    for _, line in ipairs(p.head or {}) do
-      if type(line) == "string" then line = { line } end
-      put(2, y, line[1], line[2] or colors.lightGray, line[3])
-      if line[4] then
-        local x, long = 20, w - 20
-        local full = math.floor(line[4] * long + 0.5)
-        put(x, y, (" "):rep(full), nil, line[2] or colors.lime); put(x + full, y, (" "):rep(long - full), nil, colors.gray)
-      end
-      y = y + 1
-    end
-    local fit = h - y -- the last line is for help
-    me.rows = p.rows
-    me.at = math.max(1, math.min(me.at, #p.rows))
-    me.top = math.max(1, math.min(math.max(me.at - fit + 1, math.min(me.top, me.at)), #p.rows - fit + 1))
-    me.fit = fit
-    for i = me.top, math.min(#p.rows, me.top + fit - 1) do
-      local r, on = p.rows[i], i == me.at
-      local fg, bg = on and colors.black or r.color or colors.white, on and colors.white or colors.black
-      put(1, y, (on and ">" or " ") .. (r.text .. (" "):rep(w)):sub(1, w - 1), fg, bg)
-      if r.value ~= nil then
-        local value = tostring(r.value):sub(1, w - 4)
-        if r.set then value = "< " .. value .. " >" end
-        put(math.max(3, w - #value), y, value, on and colors.black or colors.yellow, bg)
-      end
-      clicks[y] = i
-      y = y + 1
-    end
-    put(1, h, p.foot or "", colors.lightGray)
-    local more = (me.top > 1 and "^" or " ") .. (me.top + fit <= #p.rows and "v" or " ")
-    put(w - 1, h, more, colors.white)
-    t.setVisible(true)
-    me.typing = p.typing
-  end
-  local function press(me, r) if r and r.go then r.go() elseif r and r.set then r.set(1) end end
-
-  while true do
-    draw()
-    local timer = os.startTimer(1)
-    local ev, a, x, y
-    repeat ev, a, x, y = os.pullEvent() until ev == "key" or ev == "char" or ev == "paste" or ev == "mouse_click" or ev == "mouse_scroll" or ev == "timer" and a == timer
-    local me = stack[#stack]
-    local r = me.rows[me.at]
-    if ev == "key" then
-      if a == keys.up or a == keys.down then
-        me.digits = nil
-        me.at = (me.at - 1 + (a == keys.up and -1 or 1)) % math.max(1, #me.rows) + 1
-      elseif a == keys.pageUp or a == keys.pageDown then me.at = me.at + (a == keys.pageUp and -me.fit or me.fit)
-      elseif a == keys.left or a == keys.right then
-        me.digits = nil
-        if r and r.set then r.set(a == keys.left and -1 or 1) end
-      elseif (a == keys.enter or a == keys.numPadEnter) and not x then me.digits = nil; press(me, r) -- x: the key is being held down
-      elseif a == keys.backspace then
-        if me.typing and me.text ~= "" then me.text = me.text:sub(1, -2)
-        elseif me.digits and me.digits ~= "" then me.digits = me.digits:sub(1, -2); r.write(me.digits)
-        elseif not x then close() end
-      end
-    elseif ev == "char" or ev == "paste" then
-      if me.typing then me.text, me.at = (me.text .. a):sub(1, 60), 1
-      elseif r and r.number and a:find("^[%d%-]$") then me.digits = ((me.digits or "") .. a):sub(1, 5); if tonumber(me.digits) then r.write(me.digits) end end
-    elseif ev == "mouse_scroll" then me.at = me.at + a
-    elseif ev == "mouse_click" then
-      if clicks[y] then
-        me.at, me.digits = clicks[y], nil
-        r = me.rows[me.at]
-        if r.set and x >= w - #tostring(r.value) - 5 and x <= w - #tostring(r.value) - 3 then r.set(-1) else press(me, r) end
-      elseif y == h then close() end
-    end
-  end
-end
-
+ui.st, ui.fuel, ui.save, ui.store = st, fuel, save, store
+function ui.state() return state end
+function ui.pending() return pending end
+function ui.setup(new) pending = new end
 local function screen() -- a mistake in drawing must never stop the work
   while true do
     local ok, why = pcall(panel)
     if not ok and why == "Terminated" then error(why, 0) end
-    complain("Screen: " .. tostring(why)); sleep(5)
+    ui.complain("Screen: " .. tostring(why)); sleep(5)
   end
 end
 local ok, why = pcall(parallel.waitForAny, work, radio, screen)
