@@ -49,7 +49,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1] or pocket and "find"
-local BUILD = 65 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 66 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
