@@ -25,9 +25,11 @@
 --                        a diamond pickaxe lets it cut leaves in its way, it never digs anything else;
 --                        with a tank or cauldron in front it fills buckets there, and keeps spare ones in the chest
 --   hive tree [trees]    tree farm turtle, default 8 trees
---   hive mine [width] [depth] [length] [all]  ore miner, default 16 wide, 20 blocks under the dock, 64 long
+--   hive mine [width] [depth] [length] [all] [scan]  ore miner, default 16 wide, 20 blocks under the dock, 64 long
 --                        add "shift 14" to dig 14 blocks further right, so that docks can stand side by side
 --                        "all" searches every height: use it outside the Overworld
+--                        "scan" (or GEO SCANNER in its settings) lets it look through rock with a Geo Scanner of Advanced
+--                        Peripherals: fewer tunnels, and it digs straight to the ores you chose; with "all" to every ore
 --   hive scout 5x5 [x y z]  finds Allthemodium in the Mining Dimension: 5 chunks ahead, 5 to the right. It never digs that ore
 --                        (only a player can), it lists where every vein is: on its screen, under STATS > RARE and in hive find.
 --                        x y z is its dock (F3), not needed with a GPS. Give it a Geo Scanner of Advanced Peripherals; with a
@@ -43,7 +45,7 @@
 -- Dock for turtles: storage chest BEHIND, fuel chest ON TOP, work area in FRONT and to its RIGHT.
 local args = { ... }
 local job = args[1]
-local BUILD = 57 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
+local BUILD = 58 -- raise with every release: only higher builds are fetched automatically. Run test/locals.py: too many locals and the game refuses it
 local PROTO, STATE = "hive", "hive.state"
 local ORES = { "iron", "copper", "coal", "diamond", "osmium", "gold", "redstone", "lapis", "emerald", "other" } -- other = every other ore
 -- Overworld heights (real Y) worth searching for each ore, 1.21. Tune here if your world differs.
@@ -1627,7 +1629,7 @@ if job == "gps" then
   args = { "gps", dock = { x = math.floor(x), y = math.floor(y), z = math.floor(z) } }
 end
 if job ~= "gps" and job ~= "tree" and job ~= "mine" and job ~= "farm" and job ~= "ranch" and job ~= "tank" and job ~= "resume" and job ~= "none" then
-  print("Usage:\n hive (on a turtle)\n hive base\n hive farm crop [plots]\n hive magic crop [plots]\n hive ranch animal [size] [keep]\n hive tank\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all]\n hive scout chunks [x y z]\n hive gps x y z (builds a GPS, x y z is my dock)")
+  print("Usage:\n hive (on a turtle)\n hive base\n hive farm crop [plots]\n hive magic crop [plots]\n hive ranch animal [size] [keep]\n hive tank\n hive tree [trees]\n hive mine [width] [depth] [length] [shift N] [all] [scan]\n hive scout chunks [x y z]\n hive gps x y z (builds a GPS, x y z is my dock)")
   return
 end
 if not turtle then error("This job needs a turtle", 0) end
@@ -1709,7 +1711,7 @@ local function panel()
   local function kind() return store.magic() and "magic" or st.scout and "scout" or st.job end
   local function draft(job, same)
     local d = { job = job, same = same, name = os.getComputerLabel() or "", plots = {}, crop = job == "magic" and INFERIUM or "wheat", rows = 1, cols = 1, seeds = true,
-      storage = st.storage ~= false, animal = "cow", pen = 5, adults = 8, trees = 8, wood = "saplings", width = 16, depth = 20, length = 64, shift = 0, all = false,
+      storage = st.storage ~= false, animal = "cow", pen = 5, adults = 8, trees = 8, wood = "saplings", width = 16, depth = 20, length = 64, shift = 0, all = false, scan = false,
       ores = "iron copper coal diamond", far = 3, wide = 3, place = "" }
     if not same then
       if job == "gps" then d.place = st.dock and ("%d %d %d"):format(st.dock.x, st.dock.y, st.dock.z) or "" -- it keeps its name: this job is only for a while
@@ -1726,7 +1728,7 @@ local function panel()
     elseif st.job == "tree" then d.trees = st.size
     elseif st.scout then d.far, d.wide, d.place = st.scout[1], st.scout[2], st.dock and ("%d %d %d"):format(st.dock.x, st.dock.y, st.dock.z) or ""
     elseif st.job == "gps" then d.place = ("%d %d %d"):format(st.dock.x, st.dock.y, st.dock.z)
-    elseif st.job == "mine" then d.width, d.depth, d.length, d.shift, d.all = st.size, st.depth or -st.level, st.length, st.shift, st.all or false end
+    elseif st.job == "mine" then d.width, d.depth, d.length, d.shift, d.all, d.scan = st.size, st.depth or -st.level, st.length, st.shift, st.all or false, st.scan or false end
     return d
   end
   local function cropsOf(d)
@@ -1740,7 +1742,12 @@ local function panel()
     elseif d.job == "gps" then return words(d.place)
     elseif d.job == "tree" then return { tostring(d.trees) }
     elseif d.job == "ranch" then return { d.animal, tostring(d.pen), tostring(d.adults) }
-    elseif d.job == "mine" then return { tostring(d.width), tostring(d.depth), tostring(d.length), "shift", tostring(d.shift), d.all and "all" or nil } end
+    elseif d.job == "mine" then
+      local list = { tostring(d.width), tostring(d.depth), tostring(d.length), "shift", tostring(d.shift) }
+      if d.all then list[#list + 1] = "all" end
+      if d.scan then list[#list + 1] = "scan" end
+      return list
+    end
     return {}
   end
   local function live(d) -- what can
@@ -1846,7 +1853,7 @@ local function panel()
     open(function()
       local j = info(d.job)
       local head = wrap("Storage chest BEHIND me, fuel chest ON TOP, free space ahead and to my right.", w - 2)
-      for _, line in ipairs(wrap("Give me " .. j[5] .. ".", w - 2)) do head[#head + 1] = line end
+      for _, line in ipairs(wrap("Give me " .. j[5] .. (d.job == "mine" and d.scan and ", and a Geo Scanner" or "") .. ".", w - 2)) do head[#head + 1] = line end
       for _, line in ipairs(d.job == "tank" and {} or wrap(d.storage and "An RS Bridge UNDER me lets me get all this from Refined Storage." or "Refined Storage is off for me.", w - 2)) do head[#head + 1] = line end
       if not rednet.isOpen() then head[#head + 1] = "! I have no wireless or ender modem" end
       if d.job == "gps" and d.place == "" then return { title = "WHERE IS MY DOCK?", head = { "I cannot find that out without a GPS.", "Go back and type it in." }, rows = { button("BACK", close) } } end
@@ -1882,6 +1889,7 @@ local function panel()
         add(number("Dig from this far below me", d, "depth", 0, 380))
         add(number("Begin further to the right", d, "shift", -200, 200))
         add(switch("Search", d.all, function(v) d.all = v end, "every height", "best heights"))
+        add(switch("Geo Scanner", d.scan, function(v) d.scan = v end, "use it", "none"))
       elseif d.job == "scout" or d.job == "gps" then
         if d.job == "scout" then
           add(number("Chunks ahead", d, "far", 1, 50))
@@ -2223,14 +2231,15 @@ else
     for p = 1, size do crops[p] = list[(p - 1) % #list + 1] end
     crops = table.concat(crops, " ")
   end
-  local all, shift = false, 0
+  local all, shift, scan = false, 0, nil
   for i, word in ipairs(args) do
     if word == "all" then all = true end
+    if word == "scan" and job == "mine" then scan = true end
     if word == "shift" then shift = tonumber(args[i + 1]) or error("Usage: shift needs a number, like shift 14", 0) end
   end
   local depth = job == "mine" and math.max(0, tonumber(args[3]) or 20) or 0
   st = { job = job, crop = crop, crops = crops, keepers = keep, plots = plots, size = size, level = job == "tank" and 3 or -depth, depth = depth, all = all, shift = shift, length = math.max(1, tonumber(args[4]) or 64), got = {}, a = 0, b = 0, y = 0, h = 0, next = 1, order = job == "gps" and "go" or "home", finds = {},
-    scout = args.scout, dock = args.dock }
+    scout = args.scout, dock = args.dock, scan = scan }
   if setup then
     local old
     local f = setup.same and fs.open(STATE, "r")
@@ -2297,9 +2306,10 @@ end
 
 -- Allthemodium-tier ores are never dug: a diamond pickaxe could destroy them. They get reported instead.
 local function isRare(b) return b.name:find("^allthemodium:.*ore") ~= nil end
-local function note(b, d)
+local function note(b, d, at_) -- at_: seen by the scanner, not next to us
   if st.scout then return end -- it has its own list
   local a, r, y = cell(d)
+  if at_ then a, r, y = at_[1], at_[2], at_[3] end
   local at
   if st.home then
     local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
@@ -2430,11 +2440,11 @@ local function goA(a) if st.a ~= a then face(a > st.a and 0 or 2) end while st.a
 local function goB(b) if st.b ~= b then face(b > st.b and 1 or 3) end while st.b ~= b do travel() end end
 -- Look for a way around: plan the shortest route as if everything unknown were air, walk it, remember what
 -- turns out to be in the way and plan again.
-local function around(a, b, y)
+local function around(a, b, y, cap) -- cap: never higher than this
   local wall, why = {}, "?"
   local function key(p, q, r) return p .. "," .. q .. "," .. r end
   local lo = { math.min(st.a, a) - 12, math.min(st.b, b) - 12, math.min(st.y, y) - 6 }
-  local hi = { math.max(st.a, a) + 12, math.max(st.b, b) + 12, math.max(st.y, y) + 12 }
+  local hi = { math.max(st.a, a) + 12, math.max(st.b, b) + 12, math.min(math.max(st.y, y) + 12, cap or math.huge) }
   for _ = 1, 300 do
     if st.a == a and st.b == b and st.y == y then return end
     local function far(n) return math.abs(n[1] - a) + math.abs(n[2] - b) + math.abs(n[3] - y) end
@@ -2870,6 +2880,7 @@ function store.wants() -- what this job likes to have on board
     if held ~= "scanner" then want("advancedperipherals:geo_scanner", 1) end
     if held ~= "pickaxe" then want("minecraft:diamond_pickaxe", 1) end
   elseif st.job == "mine" then
+    if st.scan and held ~= "scanner" then want("advancedperipherals:geo_scanner", 1) end
     if not st.dry and turtle.getFuelLimit() ~= "unlimited" and count("minecraft:lava_bucket") == 0 then want("minecraft:bucket", 1) end
   elseif st.job == "farm" then
     want("minecraft:diamond_hoe", 1)
@@ -3045,6 +3056,7 @@ end
 local function canHunt() return st.job == "mine" and st.y0 and not st.all and not st.dry and turtle.getFuelLimit() ~= "unlimited" end
 local function service() -- at the dock: unload and refuel
   if store.find() then store.unbench() end
+  if held == "scanner" and not st.scout then tool("pickaxe") end -- stopped while scanning: the pickaxe must not go into the chest
   ui.call()
   st.linked = store.find() ~= nil or nil
   store.refuel(st.job == "tank" and "back" or "top", 2000 + 2 * reach())
@@ -3093,6 +3105,7 @@ local function service() -- at the dock: unload and refuel
     if not kept and (st.job == "tree" and goodSapling(n) or st.job == "mine" and JUNK[n]) then kept = true; return end
     if (st.job == "farm" or st.job == "ranch" or st.job == "gps") and supply(n) then return end
     if st.scout and (n:find("^computercraft:") or n:find("^advancedperipherals:") or n == "minecraft:diamond_pickaxe") then return end -- its tools
+    if st.job == "mine" and n == "advancedperipherals:geo_scanner" then return end -- also while it is switched off
     if st.job == "farm" and st.seeds == false and n:find("^minecraft:.*_seeds$") and (stored[n] or 0) >= 128 then
       extra[#extra + 1] = turtle.getSelectedSlot(); return -- two stacks in the chest are plenty
     end
@@ -3210,33 +3223,36 @@ ui.rare = {}
 if st.scout and fs.exists("hive.rare") then
   local f = fs.open("hive.rare", "r"); ui.rare = textutils.unserialize(f.readAll()) or {}; f.close()
 end
-function JOBS.scout()
-  local function scan(r)
-    local why = "no answer"
-    for _ = 1, 10 do
-      tool("scanner")
-      local ok, list, reason = pcall(function() return peripheral.find("geo_scanner").scan(r) end)
-      if list == "Terminated" then error(list, 0) end
-      if ok and type(list) == "table" then return list end
-      why = ok and reason or list
-      sleep(1) -- it rests for two seconds between scans
-    end
-    error("The Geo Scanner does not work: " .. tostring(why), 0)
+function ui.scan(r) -- everything up to r blocks away, x to the east and z to the south
+  local why = "no answer"
+  for _ = 1, 10 do
+    tool("scanner")
+    local ok, list, reason = pcall(function() return peripheral.find("geo_scanner").scan(r) end)
+    if list == "Terminated" then error(list, 0) end
+    if ok and type(list) == "table" then return list end
+    why = ok and reason or list
+    sleep(1) -- it rests for two seconds between scans
   end
+  error("The Geo Scanner does not work: " .. tostring(why), 0)
+end
+function ui.facing() -- on the dock: the scanner thinks in north and south, the chest behind us tells which way we stand
+  face(2)
+  local _, chest = turtle.inspect()
+  face(0)
+  local h, n = nil, 0
+  for _, b in ipairs(ui.scan(1)) do
+    for k = 0, 3 do if b.y == 0 and b.name == chest.name and b.x == -DIR[k][1] and b.z == -DIR[k][2] then h, n = k, n + 1 end end
+  end
+  if n ~= 1 then error("Only my own storage chest may stand next to me, no other one like it", 0) end
+  return h
+end
+function JOBS.scout()
   for tool_, what in pairs({ pickaxe = "a plain diamond pickaxe", scanner = "a Geo Scanner (Advanced Peripherals)" }) do
     if not tool(tool_) then error("I need " .. what, 0) end
   end
-  if not st.home then -- the scanner thinks in north and south: the chest behind us tells which way we stand
+  if not st.home then
     if not st.dock then error("Where is my dock? Type it in under SETTINGS", 0) end
-    face(2)
-    local _, chest = turtle.inspect()
-    face(0)
-    local h, n = nil, 0
-    for _, b in ipairs(scan(1)) do
-      for k = 0, 3 do if b.y == 0 and b.name == chest.name and b.x == -DIR[k][1] and b.z == -DIR[k][2] then h, n = k, n + 1 end end
-    end
-    if n ~= 1 then error("Only my own storage chest may stand next to me, no other one like it", 0) end
-    st.home = { x = st.dock.x, y = st.dock.y, z = st.dock.z, h = h }
+    st.home = { x = st.dock.x, y = st.dock.y, z = st.dock.z, h = ui.facing() }
   end
   st.y0 = st.home.y; save()
   local f, s = DIR[st.home.h], DIR[(st.home.h + 1) % 4]
@@ -3274,7 +3290,7 @@ function JOBS.scout()
   local function look()
     local x, y, z = st.home.x + st.a * f[1] + st.b * s[1], st.home.y + st.y, st.home.z + st.a * f[2] + st.b * s[2]
     local here, changed = {}, false
-    for _, b in ipairs(scan(8)) do if isRare(b) then here[("%d %d %d"):format(x + b.x, y + b.y, z + b.z)] = { x + b.x, y + b.y, z + b.z, b.name } end end
+    for _, b in ipairs(ui.scan(8)) do if isRare(b) then here[("%d %d %d"):format(x + b.x, y + b.y, z + b.z)] = { x + b.x, y + b.y, z + b.z, b.name } end end
     for i = #ui.rare, 1, -1 do -- what we saw here before and is gone now, has been mined
       local v = ui.rare[i]
       for key, c in pairs(v.cells) do
@@ -3322,6 +3338,18 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
     if y > ceil then return end
     return (custom(b) or isOre(b)) and "enter" or nil -- the choices set the heights; any ore on the way is taken
   end
+  local north = st.scan and st.home and st.home.h
+  if st.scan then
+    local n = 0
+    while not tool("scanner") do
+      check()
+      say("! Give me a Geo Scanner, or turn it off in my SETTINGS"); sleep(5)
+      n = n + 1
+      if n % 12 == 0 then store.restock() end -- the storage may have one by now
+    end
+    north = north or ui.facing()
+    tool("pickaxe")
+  end
   if not st.y0 and not st.all then -- no GPS: measure the height from bedrock, straight down our own hole
     say("Measuring height")
     local ok, why
@@ -3330,28 +3358,32 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
     if why ~= "minecraft:bedrock" then goHome(); error("Blocked by " .. tostring(why):gsub("^.*:", ""):gsub("_", " ") .. " under the dock", 0) end
     st.y0 = -61 - st.y; save() -- bedrock is uneven, its top lies between Y -64 and -60: right to about 2 blocks
   end
+  -- (with a scanner, which sees 8 blocks up and down: 16 apart, the last ones at the very ends)
+  local step = st.scan and 16 or 4
   -- Layers four blocks apart around the best height of every chosen ore, taking turns between the ores
   local layers = {}
   local function layer(y, low, high) -- y is relative to the dock
+    if st.scan and high >= low then y = math.max(low, math.min(high, y)) end
     if y > high or y < low then return end
-    for _, l in ipairs(layers) do if math.abs(l - y) < 3 then return end end
+    for _, l in ipairs(layers) do if math.abs(l - y) < (st.scan and 8 or 3) then return end end
     layers[#layers + 1] = y
   end
   local top = ceil - 1 -- room for the upper half of the tunnel
   if st.all then
     local low = st.y0 and -59 - st.y0 or -400
-    for y = top, low, -4 do layer(y, low, top) end
+    for y = st.scan and top - 7 or top, st.scan and low - 8 or low, -step do layer(y, low, top) end
   else
     for k = 0, 40 do for o in st.ores:gmatch("%S+") do
       local range = band(o)
       local low, high = math.max(range[1], -59) - st.y0, math.min(range[2] - st.y0, top)
       local best = math.max(low, math.min(high, (BEST[o] or math.floor((range[1] + range[2]) / 2)) - st.y0))
-      if low <= high then layer(best + 4 * k, low, high); layer(best - 4 * k, low, high) end
+      if low <= high then layer(best + step * k, low, high); layer(best - step * k, low, high) end
     end end
   end
   if not layers[1] then goHome(); error("None of the chosen ores are below me", 0) end
   if st.plan ~= st.ores then st.plan, st.next = st.ores, 1 end -- other ores, other layers
-  local pairsPerLayer = math.max(1, math.ceil(st.size / 8))
+  local lanes = math.ceil(st.size / 17) -- with a scanner
+  local pairsPerLayer = math.max(1, st.scan and math.ceil(lanes / 2) or math.ceil(st.size / 8))
   local total = #layers * pairsPerLayer
   st.out = true
   if st.next <= total then st.level = layers[math.floor((st.next - 1) / pairsPerLayer) + 1] end -- only changed in the dock column
@@ -3372,7 +3404,40 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
     goY(st.level)
   end
   path = {}
-  local function drive(a, stop) -- one tunnel; up, ahead and down are seen without turning
+  local function inside(a, b) return a >= 1 and a <= st.length + 2 and b >= st.shift - 2 and b <= st.shift + st.size + 1 end -- stay where chunks are loaded
+  local function chosen(b) -- worth a detour?
+    if custom(b) then return true end
+    if not isOre(b) then return false end
+    if st.all then return true end
+    for _, o in ipairs(ORES) do if o == "other" or hasWord(b.name, o) then return has(st.ores, o) end end
+  end
+  local function look() -- scan, then dig to every chosen ore, always the nearest one next, and come back
+    local a0, b0, y0, f, s = st.a, st.b, st.y, DIR[north], DIR[(north + 1) % 4]
+    local list, rare = {}, false
+    for _, o in ipairs(ui.scan(8)) do
+      local at = { a0 + o.x * f[1] + o.z * f[2], b0 + o.x * s[1] + o.z * s[2], y0 + o.y }
+      local tags = {}
+      for k, v in pairs(o.tags or {}) do if tostring(k):find("c:ores$") or tostring(v):find("c:ores$") then tags["c:ores"] = true end end -- a list here, a set when we inspect
+      local b = { name = o.name, tags = tags }
+      if isRare(b) then
+        if not rare then rare = true; note(b, "up", at) end
+      elseif at[3] <= ceil and inside(at[1], at[2]) and chosen(b) then list[#list + 1] = at end
+    end
+    tool("pickaxe") -- at once: it is our sword too
+    while list[1] do
+      local best, near
+      for i, c in ipairs(list) do
+        local far = math.abs(c[1] - st.a) + math.abs(c[2] - st.b) + math.abs(c[3] - st.y)
+        if not near or far < near then best, near = i, far end
+      end
+      local c = table.remove(list, best)
+      check()
+      local ok, why = pcall(around, c[1], c[2], c[3], ceil)
+      if not ok and not tostring(why):find("^Blocked") then error(why, 0) end -- one we cannot reach is left where it is
+    end
+    around(a0, b0, y0, ceil)
+  end
+  local function drive(a, stop, eyes) -- one tunnel; up, ahead and down are seen without turning
     while st.a ~= a do
       if stop and stop() then return true end
       face(a > st.a and 0 or 2)
@@ -3383,11 +3448,11 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
       driving = true; travel(); driving = false
       if st.y < st.level then move("up", 2) end -- back up after passing below something
       follow(ore, 0, not hit and "ends" or nil)
+      if eyes and st.y == st.level and (st.a % 17 == 8 or st.a == st.length and st.length % 17 < 8) then look() end
     end
   end
   -- Lava hunt: when fuel gets low, fetch a full tank from the depth where caves are filled with lava
   local function full() return fuel() > turtle.getFuelLimit() - 1000 end
-  local function inside(a, b) return a >= 1 and a <= st.length + 2 and b >= st.shift - 2 and b <= st.shift + st.size + 1 end -- stay where chunks are loaded
   local function isLava(ok, b) return ok and b.name == "minecraft:lava" and b.state and b.state.level == 0 end
   local function drink(depth) -- empty the pool around us, deeper and deeper, until the tank is full
     check()
@@ -3468,8 +3533,14 @@ function JOBS.mine() -- 1x1 tunnels, like a player: out along one, back along th
     local gap = st.size / (2 * pairsPerLayer)
     local first = 2 * (k % pairsPerLayer) + (n % 2 == 0 and 0.5 or 0) -- every other layer is staggered
     if st.a == 0 then goB(st.shift) end
-    goA(1); goB(st.shift + math.floor(first * gap)); drive(st.length)
-    goB(st.shift + math.min(st.size - 1, math.floor((first + 1) * gap))); drive(1)
+    local out, back_ = st.shift + math.floor(first * gap), st.shift + math.min(st.size - 1, math.floor((first + 1) * gap))
+    if st.scan then
+      local function middle(lane) return st.shift + math.floor((lane + 0.5) * st.size / lanes) end
+      out = 2 * (k % pairsPerLayer)
+      back_ = middle(math.min(out + 1, lanes - 1)); out = middle(out)
+    end
+    goA(1); goB(out); drive(st.length, nil, st.scan)
+    goB(back_); drive(1, nil, st.scan and out ~= back_)
     st.next = st.next + 1; save()
   end
   goHome(); service()
